@@ -8,7 +8,7 @@ the scan it moves only when **J3** is ticked in the Robot scan box.
 | Scan leg | J1 / J2 (Teensy) | J3 |
 |---|---|---|
 | Start Scan pressed | wait | safe enable at the zero pose (mode switch MIT -> POS_VEL, hold, 1 s jump watch); the scan starts only if this works |
-| 1: home -> wp6 | move | zero -> high-angle limit (-43.1 motor deg), same start and arrival |
+| 1: home -> wp6 | move | zero -> high-angle limit (-38.1 motor deg; 5 deg inside the stop at -33.06, changed from -43.1 on 2026-11-17), same start and arrival |
 | 2, 3: -> wp3, -> wp1 | move | holds at the limit |
 | 4: wp1 -> home | move | back to where it was enabled, same start and arrival |
 

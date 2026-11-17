@@ -85,7 +85,7 @@ The **Robot scan** box sits between the Camera box and the settings tabs.
    Connect. Put the forearm straight up (zero, about -123 motor deg; the box
    shows "at zero"). Start Scan then enables J3 safely (mode switch MIT ->
    POS_VEL, hold, 1 s jump watch) before the Teensy starts; on the first leg J3
-   goes to its high-angle limit (-43.1 motor deg) starting and arriving with
+   goes to its high-angle limit (-38.1 motor deg, 5 deg inside the stop) starting and arriving with
    J1/J2 (the app times J3 from the move plan the Teensy prints), holds there,
    and comes back with J1/J2 on the last leg. J3 is **disabled** (goes limp) at
    the end of the scan, on E-STOP and on any J3 error, which also stops J1/J2.

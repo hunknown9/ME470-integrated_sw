@@ -34,7 +34,9 @@ DAMIAO_USB_VID = 0x2E88   # the USB-to-CAN board as seen on macOS ("CDC Device")
 
 # J3 motor encoder degrees (user, 2026-11-14 late; ME470-control CLAUDE.md).
 J3_POS_MIN_DEG = -199.0
-J3_POS_MAX_DEG = -43.1          # the "high-angle limit" the scan goes to
+# High limit moved 5 deg further out on 2026-11-17 (user): -38.1, 5 deg inside the stop at -33.06
+# (was -43.1, 10 deg inside). The motor is disabled 1 deg past it (-37.1).
+J3_POS_MAX_DEG = -38.1          # the "high-angle limit" the scan goes to
 POS_LIMIT_OVERSHOOT_DEG = 1.0
 J3_ZERO_DEG = -123.0            # forearm straight up = robot zero pose (+-2 deg belt backlash)
 ZERO_TOLERANCE_DEG = 10.0

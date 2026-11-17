@@ -27,7 +27,7 @@ Explain steps to the user in plain words; they are not a software person.
 ## Code map
 - `scanner/robot/teensy.py`: serial link (`TeensyLink`), port listing, parser for
   the lines the sketch prints. Must match `stepper_bench_test.ino` v18 output.
-- `scanner/robot/servo.py`: J3 Damiao servo link (safe enable, limits -199 / -43.1
+- `scanner/robot/servo.py`: J3 Damiao servo link (safe enable, limits -199 / -38.1
   motor deg, zero about -123). Same rules as ME470-control `motor_tests/damiao/common.py`.
 - `scanner/ui/robot_panel.py`: the Robot scan box and its state machine; times
   J3's first and last leg from the Teensy's printed move plan.
