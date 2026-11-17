@@ -9,12 +9,21 @@ import queue
 import threading
 import time
 
+PULSES_PER_DEG = {"J1": 1000 * 10 * 28 / 22 / 360, "J2": 1000 * 50 / 360}
+SPEED_DEG_S = 10.0
+
 SCAN_ORDER = [("wp6", 30.0, 62.0), ("wp3", 0.0, 62.0), ("wp1", -30.0, 62.0), ("home", 0.0, 0.0)]
 
 
 class FakeTeensy:
-    def __init__(self, move_s: float = 0.15, wait_s: float = 0.3, version: str = "v18"):
+    def __init__(self, move_s: float = 0.15, wait_s: float = 0.3, version: str = "v18",
+                 pulse_scale: float | None = None):
+        """``pulse_scale`` set: print the move plan like the sketch (pulses scaled down by
+        this factor so tests run fast) and take as long as the sketch would for those
+        pulses. Otherwise every move takes ``move_s`` and no plan is printed."""
         self.move_s = move_s
+        self.pulse_scale = pulse_scale
+        self.leg_times: list[tuple[str, float, float]] = []  # (name, start, end) monotonic
         self.wait_s = wait_s
         self.version = version
         self.received: list[str] = []
@@ -98,16 +107,37 @@ class FakeTeensy:
         self._print("done")
         self._position()
 
+    def _plan(self, j1: float, j2: float) -> float:
+        """Print the sketch's plan lines for a move; return how long it takes."""
+        if not self.pulse_scale:
+            return self.move_s
+        from scanner.robot.teensy import move_duration_s
+
+        delta = {"J1": round((j1 - self.j1) * PULSES_PER_DEG["J1"] / self.pulse_scale),
+                 "J2": round((j2 - self.j2) * PULSES_PER_DEG["J2"] / self.pulse_scale)}
+        lead = max(delta, key=lambda k: abs(delta[k]))
+        if delta[lead] == 0:
+            self._print("already there")
+            return 0.0
+        for name, now, target in (("J1", self.j1, j1), ("J2", self.j2, j2)):
+            self._print(f"{name}: {now:+.2f} -> {target:+.2f} deg, {delta[name]} pulses")
+        rate = SPEED_DEG_S * PULSES_PER_DEG[lead]  # the real top rate; the ramp dominates short moves
+        self._print(f"lead axis {lead}, up to {rate:.0f} pulses/s (v18)")
+        return move_duration_s(delta[lead], round(rate))
+
     def _scan(self) -> None:
         n = len(SCAN_ORDER)
         self._print(f"=== scan: {n} stops, {self.wait_s:.1f} s wait between moves. "
                     "Send anything to stop. ===")
         for i, (name, j1, j2) in enumerate(SCAN_ORDER, start=1):
             self._print(f"--- scan {i}/{n} {name}: J1 {j1:+.2f} deg, J2 {j2:+.2f} deg ---")
-            if self._stopped(self.move_s):
+            move_s = self._plan(j1, j2)
+            t0 = time.monotonic() + (0.05 if self.pulse_scale else 0.0)
+            if self._stopped(move_s + (0.05 if self.pulse_scale else 0.0)):
                 self.j1, self.j2 = j1 / 2, j2 / 2  # somewhere on the way
                 return
             self.j1, self.j2 = j1, j2
+            self.leg_times.append((name, t0, time.monotonic()))
             self._print("done")
             self._position()
             if i < n:

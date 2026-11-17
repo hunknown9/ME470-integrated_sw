@@ -50,7 +50,20 @@ def test_parse_the_sketch_lines():
     assert parse_line("--- home: J1 +0.00 deg, J2 +0.00 deg ---").kind == "home_started"
     assert parse_line("done").kind == "move_done"
     assert parse_line("already there").kind == "move_done"
-    assert parse_line("lead axis J2, up to 1389 pulses/s (v18)").kind == "other"
+    lead = parse_line("lead axis J2, up to 1389 pulses/s (v18)")
+    assert (lead.kind, lead.name, lead.rate) == ("lead_axis", "J2", 1389.0)
+    plan = parse_line("J1: +30.00 -> +0.00 deg, -1061 pulses")
+    assert (plan.kind, plan.name, plan.pulses) == ("axis_plan", "J1", -1061)
+    assert parse_line("STOPPED by user extra").kind == "stopped"
+    assert parse_line("Drivers at 1000 pulses/rev. Anything sent during a move = stop.").kind == "other"
+
+
+def test_move_duration_matches_the_sketch_simulation():
+    from scanner.robot.teensy import move_duration_s
+    # Simulated earlier for v17/v18: home -> wp3 (J2 +62 deg) 8.5 s, J1 30 deg 3.4 s.
+    assert move_duration_s(8611, 1389) == pytest.approx(8.59, abs=0.05)
+    assert move_duration_s(-1061, 354) == pytest.approx(3.37, abs=0.05)
+    assert move_duration_s(0, 1000) == 0.0
 
 
 def test_start_scan_runs_the_whole_sequence(tmp_path):

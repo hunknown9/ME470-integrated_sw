@@ -41,6 +41,8 @@ def build_parser() -> argparse.ArgumentParser:
                          help="point cloud shown by Finish (default: demo/fused_cloud.ply)")
     preview.add_argument("--robot-port",
                          help="serial port of the Teensy, preselected in the Robot scan box")
+    preview.add_argument("--servo-port",
+                         help="serial port of the Damiao USB-to-CAN board (J3), preselected")
     preview.add_argument("--duration", type=float, metavar="SECONDS",
                          help="close the window automatically after this long")
     preview.add_argument("--screenshot", type=Path, metavar="PNG",
@@ -103,7 +105,7 @@ def command_preview(args) -> int:
 
     return run_preview(build_camera(args), args.out, screenshot=args.screenshot,
                        duration_s=args.duration, fused_cloud=args.fused_cloud,
-                       robot_port=args.robot_port)
+                       robot_port=args.robot_port, servo_port=args.servo_port)
 
 
 def main(argv: list[str] | None = None) -> int:

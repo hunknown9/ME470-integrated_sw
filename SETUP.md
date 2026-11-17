@@ -12,6 +12,7 @@ Claude Code can follow it step by step.
 | LUCID **Arena SDK** + `arena_api` wheel | the real Helios2+ camera | **Windows or Linux only** (no macOS build exists) |
 | Teensy 4.1 with the stepper sketch **v18+** | Start Scan / Home / E-Stop | any; the board is reached over USB serial |
 | Arduino IDE 2 + Teensy board package | only to upload the sketch | any |
+| Damiao USB-to-CAN board, `motorbridge` 0.5.6 (in requirements) | J3 servo (optional) | macOS, Windows, Linux wheels |
 
 Without the camera SDK the app still runs with `--simulate` (synthetic camera
 image); the robot buttons and Finish work the same.
@@ -27,6 +28,7 @@ Tested with Python 3.12.10 and:
 | pyqtgraph | 0.14.0 |
 | PyOpenGL | 3.1.10 |
 | pyserial | 3.5 |
+| motorbridge | 0.5.6 |
 | open3d | 0.20.0 |
 | opencv-python | 4.14.0.94 |
 | pytest | 9.2.0 |

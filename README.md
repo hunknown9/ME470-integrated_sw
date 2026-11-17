@@ -81,7 +81,17 @@ The **Robot scan** box sits between the Camera box and the settings tabs.
    and J2 back to 0, 0 (E-STOP works during that move too), or Start Scan runs
    the whole sequence again from where the arm is. Closing the window, or Disconnect
    during a scan, also sends `stop`.
-6. **Finish** opens the fused point cloud in its own 3D window. If the file is
+6. **J3 (optional).** Tick **J3** and pick the Damiao CAN board's port *before*
+   Connect. Put the forearm straight up (zero, about -123 motor deg; the box
+   shows "at zero"). Start Scan then enables J3 safely (mode switch MIT ->
+   POS_VEL, hold, 1 s jump watch) before the Teensy starts; on the first leg J3
+   goes to its high-angle limit (-43.1 motor deg) starting and arriving with
+   J1/J2 (the app times J3 from the move plan the Teensy prints), holds there,
+   and comes back with J1/J2 on the last leg. J3 is **disabled** (goes limp) at
+   the end of the scan, on E-STOP and on any J3 error, which also stops J1/J2.
+   Support the forearm. Home moves J1/J2 only. These choices and how to change
+   them: [docs/j3_behaviour.md](docs/j3_behaviour.md).
+7. **Finish** opens the fused point cloud in its own 3D window. If the file is
    missing it asks for one.
 
 E-STOP is a software stop over USB. If the cable or the program fails, the

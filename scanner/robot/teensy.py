@@ -20,6 +20,7 @@ connecting keeps the position the Teensy counted since it started.
 from __future__ import annotations
 
 import logging
+import math
 import re
 import threading
 from dataclasses import dataclass
@@ -32,6 +33,7 @@ log = logging.getLogger(__name__)
 BAUD = 115200          # ignored by the Teensy's USB serial, needed by pyserial
 READ_TIMEOUT_S = 0.1   # how often the reader checks whether it should stop
 TEENSY_USB_VID = 0x16C0
+DAMIAO_CAN_USB_VID = 0x2E88   # Damiao USB-to-CAN board (J3 servo), listed so it can be told apart
 
 CMD_START_SCAN = "start_scan"
 CMD_STOP = "stop"
@@ -62,10 +64,13 @@ class PortInfo:
     device: str
     description: str
     is_teensy: bool
+    is_can: bool = False
 
     @property
     def label(self) -> str:
-        return f"{self.device}  (Teensy)" if self.is_teensy else self.device
+        if self.is_teensy:
+            return f"{self.device}  (Teensy)"
+        return f"{self.device}  (CAN board)" if self.is_can else self.device
 
 
 def list_ports() -> list[PortInfo]:
@@ -74,8 +79,8 @@ def list_ports() -> list[PortInfo]:
         from serial.tools import list_ports as tools
     except ImportError:
         return []
-    found = [PortInfo(p.device, p.description or "", p.vid == TEENSY_USB_VID)
-             for p in tools.comports()]
+    found = [PortInfo(p.device, p.description or "", p.vid == TEENSY_USB_VID,
+                      p.vid == DAMIAO_CAN_USB_VID) for p in tools.comports()]
     return sorted(found, key=lambda p: (not p.is_teensy, p.device))
 
 
@@ -88,7 +93,8 @@ class TeensyEvent:
     kind: ``scan_started`` (stops, wait_s), ``moving`` (index, stops, name),
     ``waiting`` (wait_s, name), ``scan_done``, ``stopped``, ``position`` (j1, j2),
     ``scan_error`` (text), ``home_started``, ``move_done`` (end of any single
-    move: "done" or "already there"), ``hello`` (version) or ``other``.
+    move: "done" or "already there"), ``axis_plan`` (name, pulses: printed before a
+    move), ``lead_axis`` (name, rate), ``hello`` (version) or ``other``.
     """
 
     kind: str
@@ -100,6 +106,8 @@ class TeensyEvent:
     j1: float = 0.0
     j2: float = 0.0
     version: str = ""
+    pulses: int = 0      # axis_plan: signed pulses of this axis for the coming move
+    rate: float = 0.0    # lead_axis: top pulse rate of the lead axis
 
 
 _NUMBER = r"([+-]?\d+(?:\.\d+)?)"
@@ -114,6 +122,8 @@ _PATTERNS = [
     ("home_started", re.compile(r"^--- home: ")),
     ("move_done", re.compile(r"^(done|already there)$")),
     ("hello", re.compile(r"^Stepper bench test \((v\d+)\)")),
+    ("axis_plan", re.compile(rf"^(J\d): {_NUMBER} -> {_NUMBER} deg, (-?\d+) pulses")),
+    ("lead_axis", re.compile(rf"^lead axis (J\d), up to {_NUMBER} pulses/s")),
 ]
 
 
@@ -134,8 +144,35 @@ def parse_line(line: str) -> TeensyEvent:
             return TeensyEvent(kind, line, j1=float(g[0]), j2=float(g[1]))
         if kind == "hello":
             return TeensyEvent(kind, line, version=g[0])
+        if kind == "axis_plan":
+            return TeensyEvent(kind, line, name=g[0], pulses=int(g[3]))
+        if kind == "lead_axis":
+            return TeensyEvent(kind, line, name=g[0], rate=float(g[1]))
         return TeensyEvent(kind, line)
     return TeensyEvent("other", line)
+
+
+# Move timing (mirrors moveTo() / rampRate() in the sketch) -------------------------------
+
+RAMP_START_PULSES_PER_S = 100.0   # kRampStartPulsesPerSec
+RAMP_PULSES_PER_S2 = 500.0        # kRampPulsesPerSec2
+DIR_SETUP_S = 0.050               # kDirSetupMs: pause between printing the plan and the first pulse
+
+
+def move_duration_s(lead_pulses: int, top_rate: float) -> float:
+    """How long the sketch takes to send ``lead_pulses`` pulses with its ramp (excluding
+    the direction-setup pause). Each pulse lasts two half periods rounded down to
+    whole microseconds, as delayMicroseconds() does."""
+    n = abs(int(lead_pulses))
+    if n == 0 or top_rate <= 0:
+        return 0.0
+    start = min(top_rate, RAMP_START_PULSES_PER_S)
+    total_us = 0
+    for i in range(n):
+        from_end = min(i, n - 1 - i)
+        rate = min(top_rate, math.sqrt(start * start + 2.0 * RAMP_PULSES_PER_S2 * from_end))
+        total_us += 2 * int(0.5e6 / rate)
+    return total_us / 1e6
 
 
 # The link ----------------------------------------------------------------------------

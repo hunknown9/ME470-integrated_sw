@@ -1,13 +1,24 @@
-"""Side-panel box that runs the scan on the arm: Start Scan, Finish, E-Stop."""
+"""Side-panel box that runs the scan on the arm: Start Scan, Home, Finish, E-Stop.
+
+J1 and J2 are steppers driven by the Teensy, which stores the scan sequence. J3
+(optional, "J3 servo" ticked) is the Damiao servo on the CAN board, driven from
+here: on the first leg of the scan it goes from the zero pose to its high-angle
+limit, starting and arriving together with J1/J2; on the last leg (back home) it
+returns to where it started; in between it holds. It is disabled at the end of
+the scan, on E-STOP, on any servo error and on disconnect.
+"""
 
 from __future__ import annotations
 
+import math
 import time
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from ..robot.teensy import (CMD_HOME, CMD_POSITION, CMD_START_SCAN, CMD_STOP, Opener, TeensyEvent,
-                            TeensyLink, list_ports, open_serial)
+from ..robot.servo import (HOLD_VLIM_RAD_S, J3_POS_MAX_DEG, J3_ZERO_DEG, ServoLink, ServoState,
+                           clamp_vlim, open_damiao)
+from ..robot.teensy import (CMD_HOME, CMD_POSITION, CMD_START_SCAN, CMD_STOP, DIR_SETUP_S, Opener,
+                            TeensyEvent, TeensyLink, list_ports, move_duration_s, open_serial)
 
 # If the Teensy has not announced the scan this long after start_scan was sent,
 # it is probably running a sketch older than v18.
@@ -28,26 +39,39 @@ STATUS_COLOURS = {"idle": "#e6e6e6", "busy": "#ffd54f", "done": "#81c784", "alar
 
 
 class RobotPanel(QtWidgets.QGroupBox):
-    """Connects to the Teensy and drives the scan sequence stored in its sketch.
+    """Connects to the Teensy (and optionally the J3 servo) and drives the scan.
 
-    States: ``disconnected``, ``idle``, ``starting`` (start_scan or home sent, no
-    reply yet), ``scanning``, ``homing`` and ``stopped``. E-Stop is live in every
-    connected state.
+    States: ``disconnected``, ``idle``, ``starting`` (J3 enabling, or start_scan /
+    home sent with no reply yet), ``scanning``, ``homing`` and ``stopped``. E-Stop
+    is live in every connected state.
     """
 
     finish_requested = QtCore.Signal()
 
-    def __init__(self, port: str | None = None, opener: Opener = open_serial, parent=None):
+    def __init__(self, port: str | None = None, opener: Opener = open_serial,
+                 servo_port: str | None = None, servo_opener=open_damiao, servo_modes=None,
+                 parent=None):
         super().__init__("Robot scan", parent)
         self._opener = opener
+        self._servo_opener = servo_opener
+        self._servo_modes = servo_modes
         self._link: TeensyLink | None = None
+        self._servo: ServoLink | None = None
+        self.servo_state: ServoState | None = None
         self.state = "disconnected"
         self._status_kind = "idle"
         self._wait_until = 0.0
         self._wait_name = ""
         self._starting = ""  # "scan" or "home" while state is "starting"
+        # scan leg bookkeeping for J3
+        self._leg = (0, 0)              # (index, stops) of the current scan leg
+        self._leg_pulses: dict[str, int] = {}
+        self._leg_commanded = False
+        self._j3_start = 0.0            # rad, where J3 was enabled
+        self._j3_disable_at_start = False
+        self._j3_at_start = True
         self._build()
-        self.refresh_ports(prefer=port)
+        self.refresh_ports(prefer=port, servo_prefer=servo_port)
         self._apply_state()
 
     # construction ----------------------------------------------------------------
@@ -56,22 +80,32 @@ class RobotPanel(QtWidgets.QGroupBox):
         layout = QtWidgets.QVBoxLayout(self)
 
         port_row = QtWidgets.QHBoxLayout()
-        self._port_combo = QtWidgets.QComboBox()
-        self._port_combo.setEditable(True)
-        self._port_combo.setToolTip("Serial port of the Teensy. Close the Arduino Serial Monitor\n"
-                                    "first: only one program can use the port.")
-        self._port_combo.setSizePolicy(QtWidgets.QSizePolicy.Policy.Expanding,
-                                       QtWidgets.QSizePolicy.Policy.Fixed)
+        self._port_combo = self._make_port_combo(
+            "Serial port of the Teensy. Close the Arduino Serial Monitor\n"
+            "first: only one program can use the port.")
         self._refresh_button = QtWidgets.QToolButton()
         self._refresh_button.setText("⟳")
         self._refresh_button.setToolTip("Look for serial ports again")
         self._refresh_button.clicked.connect(lambda: self.refresh_ports())
         self._connect_button = QtWidgets.QPushButton("Connect")
         self._connect_button.clicked.connect(self._toggle_connection)
+        port_row.addWidget(QtWidgets.QLabel("J1/J2"))
         port_row.addWidget(self._port_combo, 1)
         port_row.addWidget(self._refresh_button)
         port_row.addWidget(self._connect_button)
         layout.addLayout(port_row)
+
+        servo_row = QtWidgets.QHBoxLayout()
+        self._servo_box = QtWidgets.QCheckBox("J3")
+        self._servo_box.setToolTip(
+            "Move the J3 servo in the scan: zero pose -> high-angle limit "
+            f"({J3_POS_MAX_DEG:g} motor deg) with J1/J2 on the first leg, back on the last leg.\n"
+            f"Put the forearm straight up (zero, about {J3_ZERO_DEG:g} motor deg) before Start Scan.\n"
+            "J3 is disabled at the end of the scan and on E-STOP: support the forearm.")
+        self._servo_combo = self._make_port_combo("Serial port of the Damiao USB-to-CAN board.")
+        servo_row.addWidget(self._servo_box)
+        servo_row.addWidget(self._servo_combo, 1)
+        layout.addLayout(servo_row)
 
         self._status_label = QtWidgets.QLabel()
         self._status_label.setWordWrap(True)
@@ -80,19 +114,23 @@ class RobotPanel(QtWidgets.QGroupBox):
         font.setBold(True)
         self._status_label.setFont(font)
         self._position_label = QtWidgets.QLabel("J1 --   J2 --")
+        self._servo_label = QtWidgets.QLabel("J3 not used")
         layout.addWidget(self._status_label)
         layout.addWidget(self._position_label)
+        layout.addWidget(self._servo_label)
 
         buttons = QtWidgets.QHBoxLayout()
         self._start_button = QtWidgets.QPushButton("Start Scan")
         self._start_button.setStyleSheet(START_STYLE)
         self._start_button.setToolTip("Runs the scan sequence stored on the Teensy\n"
-                                      "(v18: wp6 -> wp3 -> wp1 -> home, waiting at each waypoint).")
+                                      "(v18: wp6 -> wp3 -> wp1 -> home, waiting at each waypoint),\n"
+                                      "with J3 if ticked.")
         self._start_button.clicked.connect(self.start_scan)
         self._home_button = QtWidgets.QPushButton("Home")
         self._home_button.setStyleSheet(HOME_STYLE)
         self._home_button.setToolTip("J1 and J2 back to 0, 0: the pose the arm was in when the\n"
-                                     "Teensy started. E-Stop works during this move too.")
+                                     "Teensy started. J3 does not move (it is disabled).\n"
+                                     "E-Stop works during this move too.")
         self._home_button.clicked.connect(self.go_home)
         self._finish_button = QtWidgets.QPushButton("Finish")
         self._finish_button.setStyleSheet(FINISH_STYLE)
@@ -107,8 +145,8 @@ class RobotPanel(QtWidgets.QGroupBox):
         self._estop_button.setStyleSheet(ESTOP_STYLE)
         self._estop_button.setMinimumHeight(48)
         self._estop_button.setToolTip(
-            "Stops the arm where it is, like sending a key in the Serial Monitor.\n"
-            "Software stop over USB: if the cable or this program fails, use the power switch.")
+            "Stops J1/J2 where they are and disables J3 (it goes limp: support the forearm).\n"
+            "Software stop over USB: if a cable or this program fails, use the power switches.")
         self._estop_button.clicked.connect(self.emergency_stop)
         layout.addWidget(self._estop_button)
 
@@ -127,29 +165,62 @@ class RobotPanel(QtWidgets.QGroupBox):
         self._start_watchdog.setSingleShot(True)
         self._start_watchdog.timeout.connect(self._scan_did_not_start)
 
-    def refresh_ports(self, prefer: str | None = None) -> None:
-        current = prefer or self._port_combo.currentData() or self._port_combo.currentText()
-        self._port_combo.clear()
-        for port in list_ports():
-            self._port_combo.addItem(port.label, port.device)
+    @staticmethod
+    def _make_port_combo(tooltip: str) -> QtWidgets.QComboBox:
+        combo = QtWidgets.QComboBox()
+        combo.setEditable(True)
+        combo.setToolTip(tooltip)
+        combo.setSizePolicy(QtWidgets.QSizePolicy.Policy.Expanding, QtWidgets.QSizePolicy.Policy.Fixed)
+        combo.setMinimumContentsLength(8)
+        return combo
+
+    def refresh_ports(self, prefer: str | None = None, servo_prefer: str | None = None) -> None:
+        ports = list_ports()
+        teensy = [p for p in ports if not p.is_can]
+        can = sorted(ports, key=lambda p: (not p.is_can, p.device))
+        self._fill(self._port_combo, teensy, prefer)
+        self._fill(self._servo_combo, can, servo_prefer, only_marked=True)
+        if servo_prefer:  # never ticked automatically: moving J3 is the user's choice
+            self._servo_box.setChecked(True)
+
+    @staticmethod
+    def _fill(combo: QtWidgets.QComboBox, ports, prefer: str | None, only_marked=False) -> None:
+        current = prefer or combo.currentData() or combo.currentText()
+        combo.clear()
+        for port in ports:
+            combo.addItem(port.label, port.device)
+        if only_marked and not current:
+            current = next((p.device for p in ports if p.is_can), None)
         if current:
-            index = self._port_combo.findData(current)
+            index = combo.findData(current)
             if index < 0:
-                self._port_combo.insertItem(0, current, current)
+                combo.insertItem(0, current, current)
                 index = 0
-            self._port_combo.setCurrentIndex(index)
+            combo.setCurrentIndex(index)
+
+    @staticmethod
+    def _selected(combo: QtWidgets.QComboBox) -> str:
+        index = combo.currentIndex()
+        text = combo.currentText().strip()
+        if index >= 0 and combo.itemText(index) == text:
+            return combo.itemData(index) or text
+        return text
 
     def selected_port(self) -> str:
-        index = self._port_combo.currentIndex()
-        text = self._port_combo.currentText().strip()
-        if index >= 0 and self._port_combo.itemText(index) == text:
-            return self._port_combo.itemData(index) or text
-        return text
+        return self._selected(self._port_combo)
+
+    @property
+    def servo_used(self) -> bool:
+        return self._servo_box.isChecked()
+
+    @property
+    def servo_enabled(self) -> bool:
+        return self._servo is not None and self._servo.enabled
 
     # connection --------------------------------------------------------------------
 
     def _toggle_connection(self) -> None:
-        if self._link is None:
+        if self._link is None and self._servo is None:
             self.connect_port(self.selected_port())
         else:
             self.disconnect_port()
@@ -166,20 +237,42 @@ class RobotPanel(QtWidgets.QGroupBox):
         self._link = link
         self._connect_button.setEnabled(False)
         link.start()
+        if self.servo_used:
+            self._connect_servo(self._selected(self._servo_combo))
+
+    def _connect_servo(self, port: str) -> None:
+        if self._servo is not None or not port:
+            return
+        self._append(f"J3: connecting to the CAN board on {port} ...")
+        kwargs = {} if self._servo_modes is None else {"modes": self._servo_modes}
+        servo = ServoLink(port, self._servo_opener, parent=self, **kwargs)
+        servo.connection_changed.connect(self._on_servo_connection)
+        servo.state_changed.connect(self._on_servo_state)
+        servo.ready.connect(self._on_servo_ready)
+        servo.arrived.connect(self._on_servo_arrived)
+        servo.disabled.connect(self._on_servo_disabled)
+        servo.failed.connect(self._on_servo_failed)
+        servo.finished.connect(servo.deleteLater)
+        self._servo = servo
+        servo.start()
 
     def disconnect_port(self) -> None:
-        if self._link is None:
+        if self._link is None and self._servo is None:
             return
         if self.state in MOVING_STATES:
             self.emergency_stop()  # never leave the arm moving without a way to stop it
-        self._link.shutdown()
+        if self._servo is not None:
+            self._servo.shutdown()
+        if self._link is not None:
+            self._link.shutdown()
 
     def shutdown(self, timeout_ms: int = 2000) -> None:
-        """Stop any scan and close the port; for closing the window."""
-        link = self._link
+        """Stop any scan, disable J3 and close the ports; for closing the window."""
+        link, servo = self._link, self._servo
         self.disconnect_port()
-        if link is not None:
-            link.wait(timeout_ms)
+        for thread in (servo, link):
+            if thread is not None:
+                thread.wait(timeout_ms)
 
     def _on_connection_changed(self, connected: bool) -> None:
         if connected:
@@ -190,6 +283,8 @@ class RobotPanel(QtWidgets.QGroupBox):
             was_moving = self.state in MOVING_STATES
             self._link = None
             self._stop_timers()
+            if self._servo is not None:
+                self._servo.shutdown()  # J3 never runs without the Teensy side
             if was_moving:
                 self._set_state("disconnected", "Connection lost while scanning: the arm may still "
                                 "be moving. Use the power switch if needed.", kind="alarm")
@@ -209,10 +304,32 @@ class RobotPanel(QtWidgets.QGroupBox):
     def start_scan(self) -> None:
         if self.state not in ("idle", "stopped") or self._link is None:
             return
-        if self._link.send(CMD_START_SCAN):
-            self._starting = "scan"
+        self._starting = "scan"
+        self._leg = (0, 0)
+        self._leg_commanded = False
+        self._j3_disable_at_start = False
+        if not self.servo_used:
+            self._send_start_scan()
+            return
+        if self._servo is None:
+            self._set_state(self.state, "J3 is ticked but its CAN board is not connected. Untick J3 "
+                            "or Disconnect and Connect again.", kind="alarm")
+            return
+        if self.servo_state is None or not self.servo_state.near_zero:
+            where = "no reading" if self.servo_state is None else f"{self.servo_state.pos_deg:.1f} deg"
+            self._set_state(self.state, f"J3 is not at the zero pose ({where}; expected about "
+                            f"{J3_ZERO_DEG:g}). Put the forearm straight up.", kind="alarm")
+            return
+        self._set_state("starting", "Enabling J3 (hold still) ...", kind="busy")
+        self._servo.prepare()
+
+    def _send_start_scan(self) -> None:
+        if self._link is not None and self._link.send(CMD_START_SCAN):
             self._set_state("starting", "Starting the scan ...", kind="busy")
             self._start_watchdog.start(SCAN_START_TIMEOUT_MS)
+        else:
+            self._disable_servo("start_scan not sent")
+            self._set_state("idle", "Could not send start_scan to the Teensy.", kind="alarm")
 
     def go_home(self) -> None:
         if self.state not in ("idle", "stopped") or self._link is None:
@@ -226,23 +343,97 @@ class RobotPanel(QtWidgets.QGroupBox):
         if self._link is None:
             return
         sent = self._link.send(CMD_STOP)
+        self._disable_servo("E-STOP")
         self._stop_timers()
         if not sent:
             self._set_state(self.state, "E-STOP could not be sent! Use the power switch.",
                             kind="alarm")
         elif self.state in MOVING_STATES:
-            self._set_state("stopped", "E-STOP sent: arm stopped. Home takes it back to 0, 0; "
-                            "Start Scan runs the whole sequence again from here.", kind="alarm")
+            self._set_state("stopped", "E-STOP sent: arm stopped, J3 disabled. Home takes J1/J2 "
+                            "back to 0, 0; Start Scan runs the whole sequence again.", kind="alarm")
         self._append("E-STOP")
+
+    def _disable_servo(self, why: str) -> None:
+        if self._servo is not None:
+            self._servo.disable(why)
 
     def _scan_did_not_start(self) -> None:
         if self.state != "starting":
             return
+        self._disable_servo("scan did not start")
         if self._starting == "scan":
             self._set_state("idle", "The Teensy did not start the scan. Is the v18 sketch "
                             "(with start_scan) uploaded?", kind="alarm")
         else:
             self._set_state("idle", "The Teensy did not answer the home command.", kind="alarm")
+
+    # J3 servo events ------------------------------------------------------------------
+
+    def _on_servo_connection(self, connected: bool) -> None:
+        if connected:
+            self._append(f"J3: CAN board connected ({self._servo.port})")
+        else:
+            self._servo = None
+            self.servo_state = None
+            self._servo_label.setText("J3 not connected")
+            self._append("J3: disconnected")
+        self._apply_state()
+
+    def _on_servo_state(self, state: ServoState) -> None:
+        self.servo_state = state
+        if state.enabled or state.fault:
+            detail = state.status
+        else:
+            detail = f"{state.status}, {'at zero' if state.near_zero else 'NOT at zero'}"
+        self._servo_label.setText(f"J3 {state.pos_deg:+.1f}° motor  ({detail})")
+
+    def _on_servo_ready(self, start: float) -> None:
+        if self.state != "starting" or self._starting != "scan":
+            self._disable_servo("scan no longer starting")  # E-STOP pressed meanwhile
+            return
+        self._j3_start = start
+        self._j3_at_start = True
+        self._append(f"J3: enabled, holding {math.degrees(start):.2f} deg")
+        self._send_start_scan()
+
+    def _command_j3_for_leg(self, duration_s: float) -> None:
+        """Start J3's part of the current leg so it arrives with J1/J2 after ``duration_s``."""
+        index, stops = self._leg
+        if not self.servo_enabled or self._leg_commanded or index == 0:
+            return
+        if index == 1:
+            target = math.radians(J3_POS_MAX_DEG)
+        elif index == stops:
+            target = self._j3_start
+        else:
+            return  # middle legs: J3 holds at the limit
+        self._leg_commanded = True
+        here = math.radians(self.servo_state.pos_deg) if self.servo_state else self._j3_start
+        vlim = clamp_vlim(abs(target - here) / duration_s) if duration_s > 0 else HOLD_VLIM_RAD_S
+        self._j3_at_start = False
+        self._append(f"J3: -> {math.degrees(target):.1f} deg at {vlim:.3f} rad/s "
+                     f"({duration_s:.1f} s, with J1/J2)")
+        servo = self._servo
+        QtCore.QTimer.singleShot(int(DIR_SETUP_S * 1000), lambda: servo.move_to(target, vlim))
+
+    def _on_servo_arrived(self, target: float) -> None:
+        self._append(f"J3: arrived at {math.degrees(target):.2f} deg")
+        if abs(target - self._j3_start) < 1e-6:
+            self._j3_at_start = True
+            if self._j3_disable_at_start:
+                self._disable_servo("scan finished")
+
+    def _on_servo_disabled(self, why: str) -> None:
+        self._append(f"J3: DISABLED ({why})")
+
+    def _on_servo_failed(self, message: str) -> None:
+        self._append(f"J3 ERROR: {message}")
+        if self.state in MOVING_STATES and self._link is not None:
+            self._link.send(CMD_STOP)
+            self._stop_timers()
+            self._set_state("stopped", f"J3 problem, scan stopped: {message}", kind="alarm")
+        else:
+            self._set_state(self.state, f"J3: {message}", kind="alarm")
 
     # Teensy events --------------------------------------------------------------------
 
@@ -264,8 +455,18 @@ class RobotPanel(QtWidgets.QGroupBox):
         elif kind == "moving" and self.state in MOVING_STATES:
             self._start_watchdog.stop()
             self._countdown.stop()
+            self._leg = (event.index, event.stops)
+            self._leg_pulses = {}
+            self._leg_commanded = False
             self._set_state("scanning", f"Moving to {event.name}  ({event.index}/{event.stops})",
                             kind="busy")
+        elif kind == "axis_plan" and self.state == "scanning":
+            self._leg_pulses[event.name] = event.pulses
+        elif kind == "lead_axis" and self.state == "scanning":
+            lead = abs(self._leg_pulses.get(event.name, 0))
+            self._command_j3_for_leg(move_duration_s(lead, event.rate))
+        elif kind == "move_done" and self.state == "scanning":
+            self._command_j3_for_leg(0.0)  # J1/J2 were already there: J3 goes at its own pace
         elif kind == "waiting" and self.state == "scanning":
             self._wait_name = event.name
             self._wait_until = time.monotonic() + event.wait_s
@@ -273,16 +474,24 @@ class RobotPanel(QtWidgets.QGroupBox):
             self._update_countdown()
         elif kind == "scan_done":
             self._stop_timers()
-            self._set_state("idle", "Scan finished. Press Finish to show the point cloud.",
+            if self.servo_enabled:
+                if self._j3_at_start:
+                    self._disable_servo("scan finished")
+                else:
+                    self._j3_disable_at_start = True
+            self._set_state("idle", "Scan finished. Press Finish to show the point cloud."
+                            + (" J3 is disabled: support the forearm." if self.servo_used else ""),
                             kind="done")
         elif kind == "stopped":
             # Only a move the Teensy has announced can be the one that stopped; in
             # "starting" this is a late reply to an earlier E-Stop.
             if self.state in ("scanning", "homing"):
                 self._stop_timers()
+                self._disable_servo("J1/J2 stopped")
                 self._set_state("stopped", "Arm stopped.", kind="alarm")
         elif kind == "scan_error":
             self._stop_timers()
+            self._disable_servo("scan error")
             self._set_state("idle", event.line, kind="alarm")
 
     def _update_countdown(self) -> None:
@@ -308,9 +517,12 @@ class RobotPanel(QtWidgets.QGroupBox):
         self._home_button.setEnabled(self.state in ("idle", "stopped"))
         self._finish_button.setEnabled(not moving)
         self._estop_button.setEnabled(connected)
-        self._port_combo.setEnabled(not connected)
-        self._refresh_button.setEnabled(not connected)
-        self._connect_button.setText("Disconnect" if connected else "Connect")
+        any_link = connected or self._servo is not None
+        for widget in (self._port_combo, self._refresh_button, self._servo_box, self._servo_combo):
+            widget.setEnabled(not any_link)
+        self._connect_button.setText("Disconnect" if any_link else "Connect")
+        if not self.servo_used:
+            self._servo_label.setText("J3 not used")
         if self.state == "disconnected" and not self._status_label.text():
             self._status_label.setText("Not connected")
         colour = STATUS_COLOURS[self._status_kind]

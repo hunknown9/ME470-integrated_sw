@@ -153,7 +153,8 @@ def intensity_image(frame: Frame, peak: float) -> np.ndarray:
 
 class MainWindow(QtWidgets.QMainWindow):
     def __init__(self, camera: Camera, capture_dir: Path, fused_cloud: Path | None = None,
-                 robot_port: str | None = None, serial_opener: Opener = open_serial):
+                 robot_port: str | None = None, serial_opener: Opener = open_serial,
+                 servo_port: str | None = None, servo_opener=None, servo_modes=None):
         super().__init__()
         self.setWindowTitle("ME470 3D scanner")
         self.resize(1500, 860)
@@ -173,6 +174,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self.fused_window = None
         self._robot_port = robot_port
         self._serial_opener = serial_opener
+        self._servo_args = {"servo_port": servo_port, "servo_modes": servo_modes}
+        if servo_opener is not None:
+            self._servo_args["servo_opener"] = servo_opener
 
         self._build_ui(camera)
 
@@ -323,7 +327,7 @@ class MainWindow(QtWidgets.QMainWindow):
             camera_layout.addWidget(widget)
         layout.addWidget(camera_box)
 
-        self._robot_panel = RobotPanel(self._robot_port, self._serial_opener)
+        self._robot_panel = RobotPanel(self._robot_port, self._serial_opener, **self._servo_args)
         self._robot_panel.finish_requested.connect(self.show_fused_cloud)
         layout.addWidget(self._robot_panel)
         estop = QtGui.QShortcut(QtGui.QKeySequence(QtCore.Qt.Key.Key_Escape), self)
