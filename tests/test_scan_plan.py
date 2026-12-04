@@ -190,3 +190,25 @@ def test_the_wheel_never_changes_a_value(tmp_path, capfd):
         assert "eventFilter" not in capfd.readouterr().err   # no error loop
     finally:
         window.close()
+
+
+def test_home_moves_the_simulated_arm_back_to_zero():
+    app = _app()
+    from scanner.ui.scan_plan import ScanPlan
+
+    plan = ScanPlan(load_model())
+    try:
+        plan.set_object_size_mm(6.0 * INCH_MM)
+        k = plan.enabled.index(True)
+        plan.select(k)
+        assert not np.allclose(plan.arm.joints(), 0)
+        plan.arm.speed_factor = 100.0
+        plan._home_button.click()
+        assert plan.selected is None
+        assert plan.arm.is_moving and plan._stop_button.isEnabled() and not plan._home_button.isEnabled()
+        wait_until(app, lambda: not plan.arm.is_moving)
+        app.processEvents()
+        assert np.allclose(plan.arm.joints(), 0) and plan.status.startswith("At home")
+        assert plan._home_button.isEnabled() and not plan._stop_button.isEnabled()
+    finally:
+        plan.shutdown()

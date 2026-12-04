@@ -77,6 +77,7 @@ class ScanPlan(QtCore.QObject):
         self.view = self._build_view()
         self.controls = self._build_controls()
         self.arm.joints_changed.connect(self._draw_arm)
+        self.arm.move_finished.connect(self._on_move_finished)
         self._draw_arm(self.arm.joints())
         self.set_object_size_mm(DEFAULT_SIZE_IN * INCH_MM)
 
@@ -320,6 +321,10 @@ class ScanPlan(QtCore.QObject):
         self._pause_button = QtWidgets.QPushButton("Pause")
         self._pause_button.setToolTip("Stops at the next view (after its capture wait)")
         self._pause_button.clicked.connect(self.toggle_pause)
+        self._home_button = QtWidgets.QPushButton("Home")
+        self._home_button.setToolTip("Moves the simulated arm back to the zero configuration\n"
+                                     "(all joints 0) on a normal timed move.")
+        self._home_button.clicked.connect(self.go_home)
         self._stop_button = QtWidgets.QPushButton("Stop")
         self._stop_button.clicked.connect(self.stop)
         self._speed = QtWidgets.QComboBox()
@@ -331,6 +336,7 @@ class ScanPlan(QtCore.QObject):
             lambda _: setattr(self.arm, "speed_factor", float(self._speed.currentData())))
         prev.addWidget(self._preview_button, 1)
         prev.addWidget(self._pause_button)
+        prev.addWidget(self._home_button)
         prev.addWidget(self._stop_button)
         prev.addWidget(self._speed)
         vl.addLayout(prev)
@@ -530,6 +536,32 @@ class ScanPlan(QtCore.QObject):
             self.runner.pause()
         self._apply_buttons()
 
+    def go_home(self) -> None:
+        """Move the simulated arm to the zero configuration (all joints 0)."""
+        if self.previewing or self.arm.is_moving:
+            return
+        if np.allclose(self.arm.joints(), 0.0):
+            self._set_preview_text("Already at home (all joints 0).")
+            return
+        if self.selected is not None:          # back to the all-views colouring
+            self.selected = None
+            self._list.clearSelection()
+            self._refresh()
+        try:
+            move = self.arm.move_to(np.zeros(6))
+        except MoveRefused as exc:
+            self._set_preview_text("Home refused: " + "; ".join(exc.problems), warn=True)
+            return
+        self._set_preview_text(f"Going home ({move.duration:.1f} s at 1x)")
+        self._apply_buttons()
+
+    def _on_move_finished(self, arrived: bool) -> None:
+        if not self.previewing:
+            if self._preview_label.text().startswith("Going home"):
+                self._set_preview_text("At home (all joints 0)." if arrived else "Home move stopped.",
+                                       warn=not arrived)
+            self._apply_buttons()
+
     def stop(self) -> None:
         if self.previewing:
             self.runner.stop()
@@ -558,7 +590,9 @@ class ScanPlan(QtCore.QObject):
         self._preview_button.setEnabled(not running and self.range is not None and any(self.enabled))
         self._pause_button.setEnabled(running)
         self._pause_button.setText("Resume" if running and self.runner.paused else "Pause")
-        self._stop_button.setEnabled(running)
+        moving = running or self.arm.is_moving
+        self._stop_button.setEnabled(moving)
+        self._home_button.setEnabled(not moving)
         for w in (self._mode_cube, self._mode_xyz, self._unit, self._edge, *self._xyz,
                   self._range_combo, self._list):
             w.setEnabled(not running)
