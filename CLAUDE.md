@@ -33,6 +33,31 @@ Explain steps to the user in plain words; they are not a software person.
   J3's first and last leg from the Teensy's printed move plan.
 - `docs/j3_behaviour.md`: when J3 moves and when it is disabled (user's decisions,
   2026-11-17, may change). Update it with any change to that behaviour.
+- `config/robot.toml`: every arm parameter (DH, limits, speeds, camera, scene, poses).
+- `scanner/arm/`: model loading, FK/IK (closed form, checked against MATLAB CRS_FK via
+  `tools/gen_fk_reference.m`), synchronised trajectories, safety checks, `ArmBackend`
+  (interface) + `SimArm` + `ScanRunner`. `scanner/ui/sim_window.py`: simulator
+  (`python -m scanner.app sim`). Docs: `docs/simulator.md`.
+- `scanner/arm/coverage.py` + `tools/placement_study.py`: which object faces the reachable
+  views see, per object distance (used to choose the object placement).
+- `scanner/arm/candidates.py`: grid of candidate views on the scan sphere ([candidates]),
+  shown as clickable dots in the simulator. `scanner/arm/planning.py`: covering-cube edge ->
+  fitted scan sphere -> chosen scan poses ("Plan views for this cube"). Developer tool
+  only: the team chose predefined poses per size instead (2026-12-03).
+- Operator window (`scanner/ui/main_window.py`, 2026-12-04): main tabs Camera (live 3D
+  cloud; intensity/depth images removed) and Scan plan; right side: status + E-STOP
+  (always visible), tabs Control (Object, Scan views, Robot box) and Camera settings
+  (Display section collapsed at the bottom). `scanner/ui/scan_plan.py`: object size
+  (cube edge or X/Y/Z, in or mm) -> size range -> the range's views from the waypoint
+  file, tick on/off, click to show, simulated Preview / Pause / Stop. Simulation only:
+  the Robot box still runs the sequence stored on the Teensy.
+- `scanner/arm/waypoints.py` + `config/scan_waypoints.csv`: teammate's predefined poses
+  (copy of ME470 `Poses.csv`, 1-11 in by 0.5, 8 views each). That file (commit 5bf19cf)
+  has one row per JOINT (columns = poses) despite its header; the loader reads both.
+  Range "5.5" = longest side over 5 and up to 5.5 in. Object placement for the file:
+  centre x 1000, sphere radius edge + 500 ([waypoints]).
+- Config follows the teammate's FK.m since 2026-12-04: d6 138, camera +x6, lens 40.25 mm
+  along x6. Simulator tests use the frozen old config `tests/data/robot_sim_test.toml`.
 - `scanner/ui/fused_view.py`: Finish viewer (Open3D reads the PLY).
 - `demo/fused_cloud.ply`: cloud shown by Finish (from ME470-point-cloud-processing,
   `results/arm_demo_2026-11-16/merged_squared.ply`, mm).

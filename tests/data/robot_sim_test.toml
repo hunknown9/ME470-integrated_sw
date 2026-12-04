@@ -1,0 +1,105 @@
+# Frozen copy of config/robot.toml (2026-11-24) for the simulator tests: they check the simulator
+# mechanics against these numbers, so later config changes do not break them.
+# Units: mm and degrees (deg/s, deg/s^2). Edit values here; no code change needed.
+# Frames: base frame = DH frame 0 (z up through J1, x towards the object at J1 = 0).
+
+[dh]
+# Standard DH from the teammate's CRS_FK.m (github.com/alannaping/ME470, commit 7f8a7b5),
+# converted from metres. d1 = 141.675 link offset + 12.7 pegboard, as in MAIN_Sphere_DEMO.m.
+# Zero pose (all joints 0): arm straight up, flange at about (74, 0, 1095).
+# (CAD values measured by the user 2026-11-11, not used yet: d1 128.899, d4 180.925, d6 96.)
+a = [74.048, 616.0, 0.0, 0.0, 0.0, 0.0]
+alpha_deg = [-90.0, 0.0, -90.0, 90.0, -90.0, 0.0]
+d = [154.375, 0.0, 0.0, 184.0, 0.0, 141.0]
+theta_offset_deg = [0.0, -90.0, -90.0, 0.0, 0.0, 0.0]   # joint angle 0 = DH theta + offset
+
+[joints]
+names = ["J1", "J2", "J3", "J4", "J5", "J6"]
+# Limits (user, 2026-11-23). J2 +: tilts towards the object. J3 / J5 +-95 until measured.
+# J1: IK needs about -14..+44 over the scan sphere. J4 / J6: cable limits; IK needs J4 down to
+# about -161, J6 down to about -127.
+min_deg = [-45.0, -65.0, -95.0, -170.0, -95.0, -180.0]
+max_deg = [45.0, 65.0, 95.0, 170.0, 95.0, 180.0]
+# Speed and acceleration limits at the joint. J1/J2 as in the stepper sketch (10 deg/s).
+max_speed_deg_s = [10.0, 10.0, 20.0, 20.0, 20.0, 20.0]
+max_accel_deg_s2 = [20.0, 20.0, 40.0, 40.0, 40.0, 40.0]
+
+[camera]
+# Helios2+ Narrow (HPN003S): 31 x 24 deg field of view (LUCID install guide).
+# Viewing direction in the flange frame (frame 6). At the zero pose the camera looks forward,
+# horizontally, towards the object: that is -x6 in this DH model.
+view_axis_in_flange = [-1.0, 0.0, 0.0]
+# Camera "up" in the image (-y of the OpenCV camera frame) expressed in frame 6.
+up_axis_in_flange = [0.0, 0.0, 1.0]
+offset_in_flange_mm = [0.0, 0.0, 0.0]   # lens centre from the flange origin, frame 6
+fov_deg = [31.0, 24.0]
+working_distance_mm = 700.0             # drawn length of the view cone (reaches past the object centre at 639.7)
+
+[scene]
+# 11 in box on the table (teammate's MAIN_Sphere_DEMO.m). Placement 2026-11-23: camera 500 mm
+# from the face it looks at (user), scan radius = 500 + half the box = 639.7; object centre at
+# x = 925, chosen with tools/placement_study.py (900-950 covers four faces best).
+# Before: centre x 1000, radius 579.4 (box + 300 mm, from MAIN_Sphere_DEMO.m).
+table_z_mm = 0.0
+object_box_min_mm = [785.3, -139.7, 0.0]
+object_box_size_mm = [279.4, 279.4, 279.4]
+scan_center_mm = [925.0, 0.0, 139.7]
+scan_radius_mm = 639.7
+
+[coverage]
+# Which parts of the object box the camera scans (simulator colouring, placement study).
+# A patch is scanned when it is inside the field of view and faces the camera within
+# max_incidence_deg of its normal (90 = any patch facing the camera, as the sensor sees it).
+# good_incidence_deg: views steeper than this count as "clear" (less grazing, less noise);
+# used for the darker/brighter shading and by tools/placement_study.py. Defaults chosen by
+# Claude (2026-11-23), not measured: change freely.
+max_incidence_deg = 90.0
+good_incidence_deg = 60.0
+patch_mm = 20.0               # face patch size
+elevation_step_deg = 5.0      # scan-sphere grid
+azimuth_step_deg = 10.0
+
+[candidates]
+# Candidate views on the scan sphere, shown as dots in the simulator (click one to select it,
+# Go to move there). Each is checked against the joint limits and the [scene] box, which
+# should be the largest object to scan, so the candidates are safe for smaller objects.
+elevations_deg = [5.0, 15.0, 25.0, 35.0, 45.0, 55.0, 65.0, 75.0, 90.0]   # 90 = one point on top
+azimuth_step_deg = 15.0       # 0 = far side of the object, 180 = the side facing the robot
+roll_step_deg = 10.0          # camera roll search step for the IK (smaller = slower, finds more)
+
+[planning]
+# "Plan views" in the simulator: enter the edge of a cube that covers the object with some
+# margin; the scan sphere is fitted to it and views are chosen from the candidate grid.
+# Defaults chosen by Claude (2026-11-24), not measured: change freely.
+camera_to_surface_mm = 500.0  # user, 2026-11-23: camera 0.5 m from the face it looks at
+max_views = 8                 # at most this many scan poses
+min_gain = 0.03               # stop when no view adds this much (fraction of the cube surface)
+min_overlap = 0.2             # each view after the first shares this much of what it scans with earlier views
+
+[safety]
+# Checked along every planned move before it runs (simulator and, later, the real arm).
+table_clearance_mm = 30.0     # links and camera must stay this far above the table (from J2 on)
+object_clearance_mm = 30.0    # and this far from the object box
+
+[sim]
+update_hz = 50.0
+speed_factor = 1.0            # 2 = simulate twice as fast as the real arm
+
+[scan]
+dwell_s = 5.0                 # wait at each scan pose (camera capture)
+# Plan (user, 2026-11-23): front + top first, then the front corners (front, top and side
+# evenly = the cube diagonal, elevation 35.3). Poses in between (azimuth 157.5 / 202.5,
+# elevation 40) were tried and removed by the user.
+order = ["front_top", "front_left", "front_right"]   # then zero
+
+# Named joint poses (deg, J1..J6). Add IK results here; they appear in the simulator's list.
+# Computed with the simulator's IK on 2026-11-23 for the [scene] above (camera on the scan
+# sphere looking at its centre; each one the solution closest to the previous scan pose).
+# side_* are not in the scan: views mostly of one side face, for comparison.
+[poses]
+zero = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+front_top = [13.94, 59.60, -83.62, 54.04, -93.78, -158.02]    # elevation 45.0, azimuth 180
+front_left = [25.99, 34.57, 75.91, 55.97, 49.22, -126.57]     # elevation 35.3, azimuth 135
+front_right = [-25.99, 34.57, 75.91, -55.97, 49.22, 126.57]   # elevation 35.3, azimuth 225
+side_left = [37.48, 54.84, 46.19, -4.11, 15.97, -57.17]       # elevation 25.0, azimuth 112.5
+side_right = [-37.48, 54.84, 46.19, 4.11, 15.97, 57.17]       # elevation 25.0, azimuth 247.5

@@ -101,6 +101,13 @@ Teensy finishes its current command: keep a hand on the drivers' power switch.
 .venv\Scripts\python -m scanner.app --simulate --fused-cloud demo\fused_cloud.ply
 ```
 
+## Arm simulator
+
+`python -m scanner.app sim` opens the 6-DOF arm in 3D: pick a pose or solve IK for a
+point on the scan sphere and watch the arm move on a synchronised joint trajectory, run
+the scan sequence, E-STOP with Esc. Every parameter is in `config/robot.toml`. Details:
+[docs/simulator.md](docs/simulator.md).
+
 ### Live preview
 
 * **Intensity**: the reflected illumination, shown like a greyscale photo. Use

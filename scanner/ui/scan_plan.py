@@ -1,0 +1,567 @@
+"""Scan planning in the operator app: the object size, the predefined views for its size
+range, and a simulated preview of the scan.
+
+``ScanPlan`` holds the state and builds two widgets that share it:
+
+* ``view``: the "Scan plan" tab, the arm in 3D with the object, the scan sphere, the
+  views (numbered dots where the camera will be) and the object faces coloured by what
+  the views scan;
+* ``controls``: the Object and Scan views boxes of the Control tab.
+
+The arm here is a simulation (``SimArm``): nothing in this module talks to hardware.
+"""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+import pyqtgraph.opengl as gl
+from PySide6 import QtCore, QtGui, QtWidgets
+
+from ..arm import MoveRefused, ScanRunner, SimArm, camera_pose, pose_problems
+from ..arm.coverage import FACES, best_view_cos, patch_quads, seen_counts
+from ..arm.model import ArmModel
+from ..arm.safety import arm_points
+from ..arm.waypoints import INCH_MM, SizeRange, WaypointTable, load_waypoints, scene_for_range
+from .cloud_view import CursorGLViewWidget
+from .sim_window import (ARM_COLOUR, BOX_COLOUR, CAMERA_COLOUR, COUNT_COLOURS, CURRENT_SEEN_COLOUR,
+                         GRAZING_SHADE, JOINT_COLOUR, SPHERE_COLOUR, _box_edges, _frustum,
+                         _sphere_lines)
+
+VIEW_OK_COLOUR = (0.3, 0.95, 0.45, 1.0)
+VIEW_BAD_COLOUR = (1.0, 0.35, 0.35, 1.0)
+VIEW_OFF_COLOUR = (0.55, 0.55, 0.6, 0.7)
+VIEW_SEL_COLOUR = (1.0, 0.85, 0.1, 1.0)
+OK_TEXT, BAD_TEXT = "#81c784", "#ff6e6e"
+PICK_PX = 16                  # a click this close to a view dot (screen pixels) selects it
+PREVIEW_SPEEDS = (1.0, 5.0, 20.0)
+DEFAULT_PREVIEW_SPEED = 5.0
+UNITS = {"in": INCH_MM, "mm": 1.0}
+DEFAULT_SIZE_IN = 6.0
+MIN_PATCHES_PER_EDGE = 8      # small cubes get smaller patches so the colouring still shows
+
+
+def _short_problem(text: str) -> str:
+    """'J2 +74.2 deg outside [-65, 65]' -> 'J2 +74.2 outside [-65, 65]'."""
+    return text.replace(" deg outside", " outside")
+
+
+class ScanPlan(QtCore.QObject):
+    status_changed = QtCore.Signal(str)
+
+    def __init__(self, model: ArmModel, parent=None):
+        super().__init__(parent)
+        self.base_model = model
+        self.scene = model
+        self.arm = SimArm(model, parent=self)
+        self.arm.speed_factor = DEFAULT_PREVIEW_SPEED
+        self.runner: ScanRunner | None = None
+        self.table: WaypointTable | None = None
+        self.load_error = ""
+        try:
+            if model.waypoint_file is None:
+                raise FileNotFoundError("no [waypoints] file in the robot config")
+            self.table = load_waypoints(model.waypoint_file)
+        except (OSError, ValueError) as exc:
+            self.load_error = str(exc)
+        self.range: SizeRange | None = None
+        self.manual_range = False
+        self.poses: list[np.ndarray] = []
+        self.enabled: list[bool] = []
+        self.problems: list[list[str]] = []
+        self.selected: int | None = None
+        self._labels: list[gl.GLTextItem] = []
+        self.status = ""
+
+        self.view = self._build_view()
+        self.controls = self._build_controls()
+        self.arm.joints_changed.connect(self._draw_arm)
+        self._draw_arm(self.arm.joints())
+        self.set_object_size_mm(DEFAULT_SIZE_IN * INCH_MM)
+
+    # 3D view ---------------------------------------------------------------------------
+
+    def _build_view(self) -> QtWidgets.QWidget:
+        v = CursorGLViewWidget()
+        v.setBackgroundColor("#101015")
+        grid = gl.GLGridItem()
+        grid.setSize(2400, 2400)
+        grid.setSpacing(100, 100)
+        grid.translate(600, 0, self.base_model.table_z)
+        v.addItem(grid)
+        for axis, colour in ((0, (1, .3, .3, 1)), (1, (.3, 1, .3, 1)), (2, (.4, .6, 1, 1))):
+            end = np.zeros((2, 3), np.float32)
+            end[1, axis] = 150
+            v.addItem(gl.GLLinePlotItem(pos=end, color=colour, width=3))
+        self._box_item = gl.GLLinePlotItem(pos=np.zeros((2, 3)), color=BOX_COLOUR, width=2,
+                                           mode="lines", antialias=True)
+        self._patch_item = gl.GLMeshItem(smooth=False, drawEdges=False, glOptions="opaque")
+        self._sphere_item = gl.GLLinePlotItem(pos=np.zeros((2, 3)), color=SPHERE_COLOUR, width=1,
+                                              mode="lines", antialias=True)
+        self._arm_item = gl.GLLinePlotItem(pos=np.zeros((2, 3)), color=ARM_COLOUR, width=9,
+                                           antialias=True)
+        self._joint_item = gl.GLScatterPlotItem(pos=np.zeros((1, 3)), color=JOINT_COLOUR, size=16)
+        self._cam_item = gl.GLLinePlotItem(pos=np.zeros((2, 3)), color=CAMERA_COLOUR, width=2,
+                                           mode="lines", antialias=True)
+        self._dots = gl.GLScatterPlotItem(pos=np.zeros((0, 3)), size=14)
+        self._sel_cam = gl.GLLinePlotItem(pos=np.zeros((2, 3)), color=VIEW_SEL_COLOUR, width=2,
+                                          mode="lines", antialias=True)
+        for item in (self._box_item, self._patch_item, self._sphere_item, self._arm_item,
+                     self._joint_item, self._cam_item, self._dots, self._sel_cam):
+            v.addItem(item)
+        v.clicked.connect(self._on_view_clicked)
+        v.setCameraPosition(pos=QtGui.QVector3D(600, 0, 300), distance=3000, elevation=25,
+                            azimuth=-125)
+        self._gl = v
+
+        box = QtWidgets.QWidget()
+        lay = QtWidgets.QVBoxLayout(box)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        lay.addWidget(v, 1)
+        legend = QtWidgets.QLabel(
+            "Numbered dots = where the camera stops (green: OK, red: a problem, grey: off, "
+            "yellow: selected; click one to show it). Orange = object (the size range's cube), "
+            "grey = scan sphere, cyan = camera view. Object faces: grey not scanned, yellow 1 view, "
+            "light green 2, green 3+ (darker = grazing angle). "
+            "Trackpad: swipe = pan, Shift+swipe = orbit, pinch = zoom. Mouse: drag = orbit.")
+        legend.setWordWrap(True)
+        legend.setContentsMargins(8, 4, 8, 4)
+        lay.addWidget(legend)
+        return box
+
+    def _draw_arm(self, q: np.ndarray) -> None:
+        p = arm_points(self.scene, q)
+        chain = np.array([p["base"], p["shoulder"], p["elbow"], p["wrist"], p["flange"],
+                          p["camera"]], np.float32)
+        self._arm_item.setData(pos=chain)
+        self._joint_item.setData(pos=chain[:-1])
+        T = camera_pose(self.scene, q)
+        length = float(np.linalg.norm(self.scene.scan_center - T[:3, 3]))
+        self._cam_item.setData(pos=_frustum(T, self.scene.fov_deg, max(length, 100.0)))
+
+    def _draw_scene(self) -> None:
+        m = self.scene
+        self._box_item.setData(pos=_box_edges(m.box_min, m.box_size))
+        self._sphere_item.setData(pos=_sphere_lines(m.scan_center, m.scan_radius))
+        self._patch_mm = min(m.patch_mm, float(m.box_size.min()) / MIN_PATCHES_PER_EDGE)
+        quads = patch_quads(m, self._patch_mm)
+        n = len(quads)
+        self._patch_verts = quads.reshape(-1, 3).astype(np.float32)
+        base = 4 * np.arange(n)[:, None]
+        self._patch_faces = np.concatenate([base + [0, 1, 2], base + [0, 2, 3]]).astype(np.int32)
+
+    def _camera_points(self) -> np.ndarray:
+        if not self.poses:
+            return np.zeros((0, 3))
+        return np.array([camera_pose(self.scene, q)[:3, 3] for q in self.poses])
+
+    def _draw_views(self) -> None:
+        pts = self._camera_points()
+        colours = []
+        for k in range(len(self.poses)):
+            if k == self.selected:
+                colours.append(VIEW_SEL_COLOUR)
+            elif not self.enabled[k]:
+                colours.append(VIEW_OFF_COLOUR)
+            else:
+                colours.append(VIEW_BAD_COLOUR if self.problems[k] else VIEW_OK_COLOUR)
+        self._dots.setData(pos=pts.astype(np.float32),
+                           color=np.array(colours, np.float32).reshape(-1, 4),
+                           size=np.array([20 if k == self.selected else 14
+                                          for k in range(len(self.poses))], float))
+        for item in self._labels:
+            self._gl.removeItem(item)
+        self._labels = []
+        for k, p in enumerate(pts):
+            label = gl.GLTextItem(pos=p + np.array([0, 0, 35.0]), text=str(k + 1),
+                                  color=QtGui.QColor(255, 255, 255))
+            self._gl.addItem(label)
+            self._labels.append(label)
+        if self.selected is not None:
+            T = camera_pose(self.scene, self.poses[self.selected])
+            length = float(np.linalg.norm(self.scene.scan_center - T[:3, 3]))
+            self._sel_cam.setData(pos=_frustum(T, self.scene.fov_deg, length))
+            self._sel_cam.setVisible(True)
+        else:
+            self._sel_cam.setVisible(False)
+
+    def coverage_poses(self) -> list[np.ndarray]:
+        """Camera poses whose coverage is shown: the selected view, else every view that is on."""
+        if self.selected is not None:
+            return [camera_pose(self.scene, self.poses[self.selected])]
+        return [camera_pose(self.scene, q) for q, on in zip(self.poses, self.enabled) if on]
+
+    def coverage(self) -> dict[str, float]:
+        """Fraction of each face scanned by the views that are on."""
+        poses = [camera_pose(self.scene, q) for q, on in zip(self.poses, self.enabled) if on]
+        counts = seen_counts(self.scene, poses, self._patch_mm)
+        return {name: float(np.mean(c > 0)) for name, c in counts.items()}
+
+    def _draw_coverage(self) -> None:
+        m = self.scene
+        poses = self.coverage_poses()
+        counts = seen_counts(m, poses, self._patch_mm)
+        best = best_view_cos(m, poses, self._patch_mm)
+        c = np.concatenate(list(counts.values()))
+        clear = np.concatenate(list(best.values())) >= math.cos(math.radians(m.good_incidence_deg))
+        if self.selected is not None:
+            colours = np.where((c > 0)[:, None], CURRENT_SEEN_COLOUR,
+                               COUNT_COLOURS[0]).astype(np.float32)
+        else:
+            colours = COUNT_COLOURS[np.minimum(c, len(COUNT_COLOURS) - 1)].copy()
+        colours[(c > 0) & ~clear, :3] *= GRAZING_SHADE
+        self._patch_item.setMeshData(vertexes=self._patch_verts, faces=self._patch_faces,
+                                     faceColors=np.concatenate([colours, colours]))
+        on = [camera_pose(m, q) for q, e in zip(self.poses, self.enabled) if e]
+        cov = seen_counts(m, on, self._patch_mm)
+        rows = [f"{name.split(' ')[0]:<6}{100 * np.mean(cnt > 0):4.0f}%"
+                for name, cnt in cov.items()]
+        self._coverage_label.setText(
+            f"Scanned by the {len(on)} views that are on:\n" + "   ".join(rows[:3]) + "\n"
+            + "   ".join(rows[3:]))
+
+    def _on_view_clicked(self, pos: QtCore.QPointF) -> None:
+        if not self.poses:
+            return
+        xy, depth = self._gl.project(self._camera_points())
+        d = np.hypot(xy[:, 0] - pos.x(), xy[:, 1] - pos.y())
+        d[depth <= 0] = np.inf
+        k = int(np.argmin(d))
+        if d[k] <= PICK_PX:
+            self.select(None if k == self.selected else k)
+
+    # side panel ------------------------------------------------------------------------
+
+    def _build_controls(self) -> QtWidgets.QWidget:
+        panel = QtWidgets.QWidget()
+        lay = QtWidgets.QVBoxLayout(panel)
+        lay.setContentsMargins(0, 0, 0, 0)
+
+        # object --------------------------------------------------------------
+        obj = QtWidgets.QGroupBox("Object")
+        form = QtWidgets.QFormLayout(obj)
+        form.setFieldGrowthPolicy(QtWidgets.QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+        mode_row = QtWidgets.QHBoxLayout()
+        self._mode_cube = QtWidgets.QRadioButton("Cube edge")
+        self._mode_xyz = QtWidgets.QRadioButton("X / Y / Z")
+        self._mode_cube.setChecked(True)
+        self._mode_cube.setToolTip("Edge of the smallest cube the object fits in")
+        self._mode_xyz.setToolTip("Measured length, width and height: the longest one is used")
+        self._unit = QtWidgets.QComboBox()
+        self._unit.addItems(list(UNITS))
+        self._unit.setToolTip("Unit of the size boxes")
+        mode_row.addWidget(self._mode_cube)
+        mode_row.addWidget(self._mode_xyz)
+        mode_row.addStretch(1)
+        mode_row.addWidget(self._unit)
+        form.addRow("Measure", mode_row)
+
+        self._edge = self._size_spin(DEFAULT_SIZE_IN)
+        self._xyz = [self._size_spin(DEFAULT_SIZE_IN) for _ in range(3)]
+        xyz_row = QtWidgets.QWidget()
+        xl = QtWidgets.QHBoxLayout(xyz_row)
+        xl.setContentsMargins(0, 0, 0, 0)
+        for name, spin in zip("XYZ", self._xyz):
+            xl.addWidget(QtWidgets.QLabel(name))
+            xl.addWidget(spin, 1)
+        self._size_stack = QtWidgets.QStackedWidget()
+        self._size_stack.addWidget(self._edge)
+        self._size_stack.addWidget(xyz_row)
+        self._size_stack.setSizePolicy(QtWidgets.QSizePolicy.Policy.Preferred,
+                                       QtWidgets.QSizePolicy.Policy.Fixed)
+        form.addRow("Size", self._size_stack)
+
+        self._range_combo = QtWidgets.QComboBox()
+        self._range_combo.setToolTip("Pose set used: picked from the size; choose another to\n"
+                                     "try it (it then stays until the size changes).")
+        for r in (self.table.ranges if self.table else []):
+            self._range_combo.addItem(f"{r.label}  ({len(self.table.poses[r.size_in])} views)", r)
+        self._range_combo.activated.connect(self._on_range_chosen)
+        form.addRow("Size range", self._range_combo)
+        self._object_label = QtWidgets.QLabel()
+        self._object_label.setWordWrap(True)
+        form.addRow(self._object_label)
+        lay.addWidget(obj)
+
+        self._mode_cube.toggled.connect(self._on_mode)
+        self._unit.currentTextChanged.connect(self._on_unit)
+        for spin in (self._edge, *self._xyz):
+            spin.valueChanged.connect(lambda _: self._on_size_edited())
+
+        # views -----------------------------------------------------------------
+        views = QtWidgets.QGroupBox("Scan views")
+        vl = QtWidgets.QVBoxLayout(views)
+        hint = QtWidgets.QLabel("Tick the views to scan. Click a row (or a dot in Scan plan) to "
+                                "see it; click again to go back to all views.")
+        hint.setWordWrap(True)
+        vl.addWidget(hint)
+        self._list = QtWidgets.QTreeWidget()
+        self._list.setColumnCount(2)
+        self._list.setHeaderLabels(["View", "Check"])
+        self._list.setRootIsDecorated(False)
+        self._list.setUniformRowHeights(True)
+        self._list.header().setStretchLastSection(True)
+        self._list.setMinimumHeight(200)
+        self._list.itemChanged.connect(self._on_item_changed)
+        self._list.itemClicked.connect(self._on_item_clicked)
+        vl.addWidget(self._list)
+        self._coverage_label = QtWidgets.QLabel()
+        self._coverage_label.setFont(QtGui.QFontDatabase.systemFont(
+            QtGui.QFontDatabase.SystemFont.FixedFont))
+        vl.addWidget(self._coverage_label)
+
+        prev = QtWidgets.QHBoxLayout()
+        self._preview_button = QtWidgets.QPushButton("▶  Preview scan")
+        self._preview_button.setToolTip("Runs the ticked views in the simulation, from the zero\n"
+                                        "pose and back. Nothing moves on the robot.")
+        self._preview_button.clicked.connect(self.preview)
+        self._pause_button = QtWidgets.QPushButton("Pause")
+        self._pause_button.setToolTip("Stops at the next view (after its capture wait)")
+        self._pause_button.clicked.connect(self.toggle_pause)
+        self._stop_button = QtWidgets.QPushButton("Stop")
+        self._stop_button.clicked.connect(self.stop)
+        self._speed = QtWidgets.QComboBox()
+        for s in PREVIEW_SPEEDS:
+            self._speed.addItem(f"{s:g}x", s)
+        self._speed.setCurrentIndex(PREVIEW_SPEEDS.index(DEFAULT_PREVIEW_SPEED))
+        self._speed.setToolTip("Preview speed (1x = the real arm's joint speeds and waits)")
+        self._speed.currentIndexChanged.connect(
+            lambda _: setattr(self.arm, "speed_factor", float(self._speed.currentData())))
+        prev.addWidget(self._preview_button, 1)
+        prev.addWidget(self._pause_button)
+        prev.addWidget(self._stop_button)
+        prev.addWidget(self._speed)
+        vl.addLayout(prev)
+        self._preview_label = QtWidgets.QLabel("Simulation only.")
+        self._preview_label.setWordWrap(True)
+        vl.addWidget(self._preview_label)
+        lay.addWidget(views)
+        self._apply_buttons()
+
+        if self.load_error:
+            self._object_label.setText(f"Waypoint file not loaded: {self.load_error}")
+            self._object_label.setStyleSheet(f"color: {BAD_TEXT};")
+        return panel
+
+    @staticmethod
+    def _size_spin(value: float) -> QtWidgets.QDoubleSpinBox:
+        spin = QtWidgets.QDoubleSpinBox()
+        spin.setRange(0.0, 1000.0)
+        spin.setDecimals(2)
+        spin.setSingleStep(0.5)
+        spin.setValue(value)
+        spin.setKeyboardTracking(False)
+        spin.setFocusPolicy(QtCore.Qt.FocusPolicy.StrongFocus)
+        return spin
+
+    # object size -----------------------------------------------------------------------
+
+    @property
+    def unit_mm(self) -> float:
+        return UNITS[self._unit.currentText()]
+
+    def longest_mm(self) -> float:
+        if self._mode_cube.isChecked():
+            return self._edge.value() * self.unit_mm
+        return max(s.value() for s in self._xyz) * self.unit_mm
+
+    def set_object_size_mm(self, edge_mm: float) -> None:
+        """Cube-edge mode with this edge (used at start and by tests)."""
+        self._mode_cube.setChecked(True)
+        self._edge.blockSignals(True)
+        self._edge.setValue(edge_mm / self.unit_mm)
+        self._edge.blockSignals(False)
+        self._on_size_edited()
+
+    def _on_mode(self, cube: bool) -> None:
+        self._size_stack.setCurrentIndex(0 if cube else 1)
+        self._on_size_edited()
+
+    def _on_unit(self, unit: str) -> None:
+        old = INCH_MM if unit == "mm" else 1.0       # the unit before the switch
+        new = UNITS[unit]
+        for spin in (self._edge, *self._xyz):
+            spin.blockSignals(True)
+            spin.setDecimals(1 if unit == "mm" else 2)
+            spin.setSingleStep(10.0 if unit == "mm" else 0.5)
+            spin.setValue(spin.value() * old / new)
+            spin.blockSignals(False)
+        self._on_size_edited()
+
+    def _on_size_edited(self) -> None:
+        self.manual_range = False
+        if self.table is None:
+            return
+        self.set_range(self.table.range_for(self.longest_mm()))
+
+    def _on_range_chosen(self, index: int) -> None:
+        self.manual_range = True
+        self.set_range(self._range_combo.itemData(index))
+
+    def set_range(self, r: SizeRange | None) -> None:
+        self.stop()
+        self.range = r
+        self.selected = None
+        longest = self.longest_mm()
+        if r is None:
+            self.poses, self.enabled, self.problems = [], [], []
+            biggest = self.table.ranges[-1].size_in if self.table and self.table.ranges else 0
+            self._object_label.setText(f"Longest side {longest / INCH_MM:.2f} in "
+                                       f"({longest:.0f} mm): larger than {biggest:g} in, "
+                                       "no views for it.")
+            self._object_label.setStyleSheet(f"color: {BAD_TEXT};")
+            self._range_combo.setCurrentIndex(-1)
+        else:
+            self._range_combo.setCurrentIndex(self.table.ranges.index(r))
+            self.scene = scene_for_range(self.base_model, r)
+            self.arm.model = self.scene
+            self.poses = list(self.table.poses[r.size_in])
+            self.problems = [[_short_problem(p) for p in pose_problems(self.scene, q)]
+                             for q in self.poses]
+            self.enabled = [not p for p in self.problems]   # views with a problem start off
+            fits = longest <= r.edge_mm + 1e-6
+            text = (f"Longest side {longest / INCH_MM:.2f} in ({longest:.0f} mm). Views for a "
+                    f"{r.size_in:g} in cube ({r.edge_mm:.1f} mm), camera {self.scene.scan_radius:.0f} "
+                    "mm from its centre.")
+            if self.manual_range:
+                text += " Range chosen by hand."
+            if not fits:
+                text += " The object is larger than this range's cube!"
+            self._object_label.setText(text)
+            self._object_label.setStyleSheet("" if fits else f"color: {BAD_TEXT};")
+            self._draw_scene()
+            self.arm.set_joints(np.zeros(6))
+        self._fill_list()
+        self._refresh()
+
+    # views ------------------------------------------------------------------------------
+
+    def _fill_list(self) -> None:
+        self._list.blockSignals(True)
+        self._list.clear()
+        for k, (q, probs) in enumerate(zip(self.poses, self.problems)):
+            item = QtWidgets.QTreeWidgetItem([f"{k + 1}", "OK" if not probs else probs[0]
+                                              + (f"  (+{len(probs) - 1})" if len(probs) > 1 else "")])
+            item.setFlags(item.flags() | QtCore.Qt.ItemFlag.ItemIsUserCheckable)
+            item.setCheckState(0, QtCore.Qt.CheckState.Checked if self.enabled[k]
+                               else QtCore.Qt.CheckState.Unchecked)
+            item.setForeground(1, QtGui.QColor(OK_TEXT if not probs else BAD_TEXT))
+            item.setToolTip(1, "joints " + "  ".join(f"{v:.1f}" for v in np.degrees(q)) + " deg"
+                            + ("\n" + "\n".join(probs) if probs else ""))
+            self._list.addTopLevelItem(item)
+        self._list.resizeColumnToContents(0)
+        self._list.blockSignals(False)
+
+    def _on_item_changed(self, item: QtWidgets.QTreeWidgetItem, column: int) -> None:
+        k = self._list.indexOfTopLevelItem(item)
+        if 0 <= k < len(self.enabled):
+            self.enabled[k] = item.checkState(0) == QtCore.Qt.CheckState.Checked
+            self._refresh()
+
+    def _on_item_clicked(self, item: QtWidgets.QTreeWidgetItem, column: int) -> None:
+        k = self._list.indexOfTopLevelItem(item)
+        self.select(None if k == self.selected else k)
+
+    def set_enabled(self, k: int, on: bool) -> None:
+        self._list.topLevelItem(k).setCheckState(
+            0, QtCore.Qt.CheckState.Checked if on else QtCore.Qt.CheckState.Unchecked)
+
+    def select(self, k: int | None) -> None:
+        """Show view ``k`` (the arm jumps there in the simulation), or all views (None)."""
+        if self.runner is not None and self.runner.running:
+            return
+        self.selected = k
+        self._list.blockSignals(True)
+        self._list.clearSelection()
+        if k is not None:
+            self._list.topLevelItem(k).setSelected(True)
+            self.arm.set_joints(self.poses[k])
+        self._list.blockSignals(False)
+        self._refresh()
+
+    def _refresh(self) -> None:
+        if self.range is None:
+            self._dots.setData(pos=np.zeros((0, 3)))
+            for item in self._labels:
+                self._gl.removeItem(item)
+            self._labels = []
+            self._sel_cam.setVisible(False)
+            self._patch_item.setVisible(False)
+            self._coverage_label.setText("")
+        else:
+            self._patch_item.setVisible(True)
+            self._draw_views()
+            self._draw_coverage()
+        self._apply_buttons()
+
+    # preview --------------------------------------------------------------------------
+
+    @property
+    def previewing(self) -> bool:
+        return self.runner is not None and self.runner.running
+
+    def preview(self) -> None:
+        if self.previewing or self.range is None:
+            return
+        order = [(f"view {k + 1}", q) for k, (q, on) in enumerate(zip(self.poses, self.enabled))
+                 if on]
+        if not order:
+            self._set_preview_text("No view is ticked.", warn=True)
+            return
+        self.selected = None
+        self._list.clearSelection()
+        self._refresh()
+        self.arm.set_joints(np.zeros(6))
+        self.runner = ScanRunner(self.arm, order + [("zero", np.zeros(6))],
+                                 self.base_model.dwell_s, self)
+        self.runner.progress.connect(self._on_progress)
+        self.runner.finished.connect(self._on_preview_finished)
+        self.runner.start()
+        self._apply_buttons()
+
+    def toggle_pause(self) -> None:
+        if not self.previewing:
+            return
+        if self.runner.paused:
+            self.runner.resume()
+        else:
+            self.runner.pause()
+        self._apply_buttons()
+
+    def stop(self) -> None:
+        if self.previewing:
+            self.runner.stop()
+        self.arm.stop()
+
+    def _on_progress(self, text: str) -> None:
+        warn = text.startswith("refused")
+        self._set_preview_text(text[0].upper() + text[1:], warn=warn)
+        self._apply_buttons()
+
+    def _on_preview_finished(self, done: bool) -> None:
+        if done:
+            self._set_preview_text("Preview done: every move passed the limit and clearance checks.")
+        self._apply_buttons()
+
+    def _set_preview_text(self, text: str, warn: bool = False) -> None:
+        self._preview_label.setText(text)
+        self._preview_label.setStyleSheet(f"color: {BAD_TEXT};" if warn else "")
+        self.status = text
+        self.status_changed.emit(text)
+
+    def _apply_buttons(self) -> None:
+        if not hasattr(self, "_preview_button"):
+            return
+        running = self.previewing
+        self._preview_button.setEnabled(not running and self.range is not None and any(self.enabled))
+        self._pause_button.setEnabled(running)
+        self._pause_button.setText("Resume" if running and self.runner.paused else "Pause")
+        self._stop_button.setEnabled(running)
+        for w in (self._mode_cube, self._mode_xyz, self._unit, self._edge, *self._xyz,
+                  self._range_combo, self._list):
+            w.setEnabled(not running)
+
+    def shutdown(self) -> None:
+        self.stop()

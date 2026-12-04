@@ -1,0 +1,110 @@
+# ME470 scanning arm: every number the simulator and the arm code use.
+# Units: mm and degrees (deg/s, deg/s^2). Edit values here; no code change needed.
+# Frames: base frame = DH frame 0 (z up through J1, x towards the object at J1 = 0).
+
+[dh]
+# Standard DH from the teammate's FK.m / Sphere_MultiPose.m (github.com/alannaping/ME470,
+# commit 5bf19cf, 2026-12-04), converted from metres. d1 = 141.675 link offset + 12.7 pegboard.
+# d6 changed 141 -> 138 in that commit (was 141 in CRS_FK.m, 7f8a7b5).
+# Zero pose (all joints 0): arm straight up, flange at about (74, 0, 1095).
+# (CAD values measured by the user 2026-11-11, not used yet: d1 128.899, d4 180.925, d6 96.)
+a = [74.048, 616.0, 0.0, 0.0, 0.0, 0.0]
+alpha_deg = [-90.0, 0.0, -90.0, 90.0, -90.0, 0.0]
+d = [154.375, 0.0, 0.0, 184.0, 0.0, 138.0]
+theta_offset_deg = [0.0, -90.0, -90.0, 0.0, 0.0, 0.0]   # joint angle 0 = DH theta + offset
+
+[joints]
+names = ["J1", "J2", "J3", "J4", "J5", "J6"]
+# Limits (user, 2026-11-23). J2 +: tilts towards the object. J3 / J5 +-95 until measured.
+# J1: IK needs about -14..+44 over the scan sphere. J4 / J6: cable limits; IK needs J4 down to
+# about -161, J6 down to about -127.
+min_deg = [-45.0, -65.0, -95.0, -170.0, -95.0, -180.0]
+max_deg = [45.0, 65.0, 95.0, 170.0, 95.0, 180.0]
+# Speed and acceleration limits at the joint. J1/J2 as in the stepper sketch (10 deg/s).
+max_speed_deg_s = [10.0, 10.0, 20.0, 20.0, 20.0, 20.0]
+max_accel_deg_s2 = [20.0, 20.0, 40.0, 40.0, 40.0, 40.0]
+
+[camera]
+# Helios2+ Narrow (HPN003S): 31 x 24 deg field of view (LUCID install guide).
+# Viewing direction in the flange frame (frame 6): +x6, as in the teammate's FK.m (cam_axis
+# [1;0;0], commit 5bf19cf). Before 2026-12-04 this was -x6 (Claude's reading of the zero pose).
+view_axis_in_flange = [1.0, 0.0, 0.0]
+# Camera "up" in the image (-y of the OpenCV camera frame) expressed in frame 6.
+up_axis_in_flange = [0.0, 0.0, 1.0]
+offset_in_flange_mm = [40.25, 0.0, 0.0]  # lens point from the flange origin, frame 6 (FK.m cam_offset 0.04025 m)
+fov_deg = [31.0, 24.0]
+working_distance_mm = 800.0             # drawn length of the view cone (reaches the object centre for 11 in)
+
+[scene]
+# Largest object: 11 in cube on the table, placed as in the teammate's Sphere_MultiPose.m
+# (commit 5bf19cf): centre x = 1000 (obj_dist), scan radius = edge + 500 = 779.4.
+# The operator app moves this box to the selected size range (see [waypoints]).
+# Before 2026-12-04: centre x 925, radius 639.7 (500 mm from the face, tools/placement_study.py).
+table_z_mm = 0.0
+object_box_min_mm = [860.3, -139.7, 0.0]
+object_box_size_mm = [279.4, 279.4, 279.4]
+scan_center_mm = [1000.0, 0.0, 139.7]
+scan_radius_mm = 779.4
+
+[coverage]
+# Which parts of the object box the camera scans (simulator colouring, placement study).
+# A patch is scanned when it is inside the field of view and faces the camera within
+# max_incidence_deg of its normal (90 = any patch facing the camera, as the sensor sees it).
+# good_incidence_deg: views steeper than this count as "clear" (less grazing, less noise);
+# used for the darker/brighter shading and by tools/placement_study.py. Defaults chosen by
+# Claude (2026-11-23), not measured: change freely.
+max_incidence_deg = 90.0
+good_incidence_deg = 60.0
+patch_mm = 20.0               # face patch size
+elevation_step_deg = 5.0      # scan-sphere grid
+azimuth_step_deg = 10.0
+
+[candidates]
+# Candidate views on the scan sphere, shown as dots in the simulator (click one to select it,
+# Go to move there). Each is checked against the joint limits and the [scene] box, which
+# should be the largest object to scan, so the candidates are safe for smaller objects.
+elevations_deg = [5.0, 15.0, 25.0, 35.0, 45.0, 55.0, 65.0, 75.0, 90.0]   # 90 = one point on top
+azimuth_step_deg = 15.0       # 0 = far side of the object, 180 = the side facing the robot
+roll_step_deg = 10.0          # camera roll search step for the IK (smaller = slower, finds more)
+
+[planning]
+# "Plan views" in the simulator: enter the edge of a cube that covers the object with some
+# margin; the scan sphere is fitted to it and views are chosen from the candidate grid.
+# Defaults chosen by Claude (2026-11-24), not measured: change freely.
+camera_to_surface_mm = 500.0  # user, 2026-11-23: camera 0.5 m from the face it looks at
+max_views = 8                 # at most this many scan poses
+min_gain = 0.03               # stop when no view adds this much (fraction of the cube surface)
+min_overlap = 0.2             # each view after the first shares this much of what it scans with earlier views
+
+[safety]
+# Checked along every planned move before it runs (simulator and, later, the real arm).
+table_clearance_mm = 30.0     # links and camera must stay this far above the table (from J2 on)
+object_clearance_mm = 30.0    # and this far from the object box
+
+[sim]
+update_hz = 50.0
+speed_factor = 1.0            # 2 = simulate twice as fast as the real arm
+
+[waypoints]
+# Predefined scan poses per object size (joint angles, deg), made by the teammate's
+# MultiPose_CSV.m. Columns: size_in, pose, q1..q6 (one row per pose); the file of commit
+# 5bf19cf has one row per joint instead (columns = poses), which is read as well.
+# Size ranges: the row "size 1.5" serves objects whose longest side is over 1 and up to 1.5 in.
+# Copy a new file from ../ME470/ME470 Control Math/Poses.csv when the teammate updates it.
+file = "config/scan_waypoints.csv"
+# Object placement the file was computed for (Sphere_MultiPose.m): cube of the range's size
+# on the table, centre at (object_x, object_y), camera on a sphere of radius edge + standoff
+# about the cube centre (obj_dist = 1 m, distance = 0.5 m).
+object_x_mm = 1000.0
+object_y_mm = 0.0
+standoff_mm = 500.0
+
+[scan]
+dwell_s = 5.0                 # wait at each scan pose (camera capture)
+# The operator app scans the [waypoints] file. This order is for the developer simulator
+# (python -m scanner.app sim). The hand-made poses of 2026-11-23 (front_top, front_left, ...)
+# were computed for the old camera model (-x6, x = 925) and were removed on 2026-12-04.
+order = []
+
+[poses]
+zero = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]

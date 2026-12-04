@@ -1,4 +1,6 @@
-"""3D view whose mouse controls act about the point under the cursor."""
+"""3D view whose mouse controls act about the point under the cursor, with
+trackpad gestures as in Fusion 360 (two-finger swipe pans, Shift + swipe orbits
+about the screen centre, pinch zooms)."""
 
 from __future__ import annotations
 
@@ -14,6 +16,11 @@ WHEEL_ZOOM = 0.999  # distance factor per 1/8 degree of wheel turn, as in pyqtgr
 LEFT = QtCore.Qt.MouseButton.LeftButton
 MIDDLE = QtCore.Qt.MouseButton.MiddleButton
 CTRL = QtCore.Qt.KeyboardModifier.ControlModifier
+SHIFT = QtCore.Qt.KeyboardModifier.ShiftModifier
+# Trackpad (Fusion 360 style). Change these to taste.
+TRACKPAD_ORBIT_DEG_PER_PX = 0.4  # Shift + two-finger swipe: degrees of turn per pixel
+TRACKPAD_PAN_GAIN = 1.0          # two-finger swipe: screen pixels of pan per pixel of swipe
+PINCH_ZOOM_GAIN = 1.0            # pinch: zoom per unit of the gesture's scale change
 
 
 class CursorGLViewWidget(gl.GLViewWidget):
@@ -26,10 +33,14 @@ class CursorGLViewWidget(gl.GLViewWidget):
     taken on the cursor's ray at the centre's depth.
     """
 
+    clicked = QtCore.Signal(QtCore.QPointF)         # left click without dragging
+    double_clicked = QtCore.Signal(QtCore.QPointF)
+
     def __init__(self, *args, **kwargs) -> None:
         super().__init__(*args, **kwargs)
         self.pick_item: gl.GLScatterPlotItem | None = None  # the cloud to pick from
         self._pivot: np.ndarray | None = None
+        self._press_pos: QtCore.QPointF | None = None
 
     # geometry ------------------------------------------------------------------
 
@@ -45,6 +56,18 @@ class CursorGLViewWidget(gl.GLViewWidget):
 
     def _set_centre(self, centre: np.ndarray) -> None:
         self.opts["center"] = QtGui.QVector3D(*(float(c) for c in centre))
+
+    def project(self, points) -> tuple[np.ndarray, np.ndarray]:
+        """Widget positions (n, 2) of world points (n, 3) and their depth in front of the
+        eye (<= 0: behind it)."""
+        view = self._view_transform()
+        eye = np.asarray(points, float) @ view[:3, :3].T + view[:3, 3]
+        depth = -eye[:, 2]
+        safe = np.where(depth > 1e-6, depth, 1.0)
+        focal = self._focal_px()
+        xy = np.column_stack([0.5 * self.width() + focal * eye[:, 0] / safe,
+                              0.5 * self.height() - focal * eye[:, 1] / safe])
+        return xy, depth
 
     def pick(self, pos: QtCore.QPointF) -> np.ndarray:
         """World point under widget position ``pos``.
@@ -106,6 +129,7 @@ class CursorGLViewWidget(gl.GLViewWidget):
     def mousePressEvent(self, ev) -> None:
         super().mousePressEvent(ev)
         self._pivot = self.pick(ev.position())
+        self._press_pos = ev.position() if ev.button() == LEFT else None
 
     def mouseMoveEvent(self, ev) -> None:
         if self._pivot is None:
@@ -123,8 +147,52 @@ class CursorGLViewWidget(gl.GLViewWidget):
     def mouseReleaseEvent(self, ev) -> None:
         if not ev.buttons():
             self._pivot = None
+        if self._press_pos is not None and ev.button() == LEFT:
+            d = ev.position() - self._press_pos
+            if abs(d.x()) + abs(d.y()) < 5:
+                self.clicked.emit(ev.position())
+        self._press_pos = None
+
+    def mouseDoubleClickEvent(self, ev) -> None:
+        if ev.button() == LEFT:
+            self.double_clicked.emit(ev.position())
+
+    @staticmethod
+    def _from_trackpad(ev) -> bool:
+        """A two-finger swipe on a trackpad (mouse wheels have no scroll phase)."""
+        dev = ev.pointingDevice()
+        if dev is not None and dev.type() == QtGui.QInputDevice.DeviceType.TouchPad:
+            return True
+        return ev.phase() != QtCore.Qt.ScrollPhase.NoScrollPhase and not ev.pixelDelta().isNull()
+
+    def trackpad_swipe(self, dx: float, dy: float, shift: bool) -> None:
+        """Two-finger swipe of (dx, dy) px: pan (the scene follows the fingers, as macOS
+        scrolls content), or with Shift orbit about the screen centre."""
+        if shift:
+            self.orbit(-dx * TRACKPAD_ORBIT_DEG_PER_PX, dy * TRACKPAD_ORBIT_DEG_PER_PX)
+            self.update()
+        else:
+            self.pan_with(self._centre(), dx * TRACKPAD_PAN_GAIN, dy * TRACKPAD_PAN_GAIN)
+
+    def event(self, ev) -> bool:
+        if ev.type() == QtCore.QEvent.Type.NativeGesture:
+            if ev.gestureType() == QtCore.Qt.NativeGestureType.ZoomNativeGesture:
+                factor = 1.0 / max(0.2, 1.0 + PINCH_ZOOM_GAIN * ev.value())  # fingers apart = closer
+                self.zoom_about(self.pick(ev.position()), factor)
+                return True
+        return super().event(ev)
 
     def wheelEvent(self, ev) -> None:
+        if self._from_trackpad(ev):
+            if ev.phase() == QtCore.Qt.ScrollPhase.ScrollMomentum:
+                return                     # ignore the glide after the fingers lift
+            d = ev.pixelDelta()
+            if d.isNull():
+                d = ev.angleDelta() / 8
+            shift = bool(ev.modifiers() & SHIFT)
+            dx, dy = float(d.x()), float(d.y())
+            self.trackpad_swipe(dx, dy, shift)
+            return
         if ev.modifiers() & CTRL:  # pyqtgraph's field-of-view zoom
             super().wheelEvent(ev)
             return

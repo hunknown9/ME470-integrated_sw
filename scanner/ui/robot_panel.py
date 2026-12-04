@@ -47,6 +47,7 @@ class RobotPanel(QtWidgets.QGroupBox):
     """
 
     finish_requested = QtCore.Signal()
+    state_changed = QtCore.Signal(str)
 
     def __init__(self, port: str | None = None, opener: Opener = open_serial,
                  servo_port: str | None = None, servo_opener=open_damiao, servo_modes=None,
@@ -527,6 +528,7 @@ class RobotPanel(QtWidgets.QGroupBox):
             self._status_label.setText("Not connected")
         colour = STATUS_COLOURS[self._status_kind]
         self._status_label.setStyleSheet(f"color: {colour};")
+        self.state_changed.emit(self.state)
 
     def _append(self, text: str) -> None:
         self._log.appendPlainText(text)

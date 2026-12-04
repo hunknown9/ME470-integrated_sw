@@ -1,4 +1,9 @@
-"""Live preview window: intensity image, depth map and 3D point cloud."""
+"""Operator window.
+
+Left, two tabs: "Camera" (the live 3D point cloud) and "Scan plan" (the arm, the object
+and the scan views in 3D). Right: connection status and E-STOP, always visible, above two
+tabs: "Control" (object size, scan views, robot) and "Camera settings".
+"""
 
 from __future__ import annotations
 
@@ -11,6 +16,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 
 from ..camera import Camera, CameraInfo, CapturePaths, ControlSpec, Frame, add_capture_file
 from ..camera.config import SETTING_GROUPS
+from ..arm import load_model
 from ..robot.teensy import Opener, open_serial
 from .acquisition import AcquisitionThread
 from .fused_view import show_fused_cloud
@@ -21,17 +27,13 @@ log = logging.getLogger(__name__)
 pg.setConfigOptions(imageAxisOrder="row-major")
 
 # Depth is a magnitude, so it gets one perceptually uniform ramp (near = bright).
-# The depth map and the 3D view share it. Entry 0 is reserved for "no depth".
+# The 3D view uses it. Entry 0 is reserved for "no depth".
 DEPTH_COLORMAP = pg.colormap.get("viridis")
 DEPTH_COLORMAP.reverse()
 DEPTH_LUT = np.zeros((256, 3), dtype=np.uint8)
 DEPTH_LUT[1:] = DEPTH_COLORMAP.getLookupTable(0.0, 1.0, 255)[:, :3]
 POINT_COLOURS = np.ones((256, 4), dtype=np.float32)
 POINT_COLOURS[:, :3] = DEPTH_LUT / 255.0
-
-# Square-root tone curve: ToF intensity falls off with distance squared, so a
-# linear ramp leaves most of the scene too dark to aim by.
-INTENSITY_CURVE = (np.sqrt(np.linspace(0.0, 1.0, 256)) * 255).astype(np.uint8)
 
 RAW_COUNTS = np.arange(65536, dtype=np.float32)
 
@@ -42,6 +44,9 @@ CENTRE_WINDOW_PX = 10  # half-size of the patch behind the centre-distance reado
 POINT_STEPS = (1, 2, 3, 4, 6, 8)
 AXIS_LENGTH_M = 0.1
 CLIP_SLIDER_MAX_MM = 3000  # the spin boxes beside the sliders go further, up to 10 m
+VALUE_WIDGETS = (QtWidgets.QComboBox, QtWidgets.QAbstractSpinBox,
+                 QtWidgets.QAbstractSlider)   # the wheel never changes these
+CHIP_COLOURS = {"ok": "#81c784", "busy": "#ffd54f", "off": "#8a8a8a", "bad": "#ff6e6e"}
 
 # Label and tooltip for each camera setting, paraphrasing LUCID's HPN003S
 # technical reference. Settings not listed here are shown by their feature name.
@@ -58,7 +63,7 @@ SETTING_INFO = {
     "ExposureTimeSelector": (
         "Exposure",
         "Longer for far or dark targets; shorter if bright parts saturate\n"
-        "(holes in the depth map)."),
+        "(holes in the point cloud)."),
     "ConversionGain": (
         "Gain",
         "High gain for far or dark targets. It amplifies noise as well."),
@@ -98,7 +103,7 @@ SETTING_PARENTS = {
 GROUP_NOTES = {
     "Distance limits (removes points)":
         "Applied in the camera: points outside the limits are not saved. "
-        "To hide points without losing them, use the Display tab.",
+        "To hide points without losing them, use Display (3D view) below.",
 }
 # Settings shown as a slider beside a spin box, and the setting each must not
 # cross: +1 for a minimum that must stay at or below its partner, -1 for a maximum.
@@ -145,25 +150,18 @@ def clip_mask(frame: Frame, z_min_m: float, z_max_m: float) -> np.ndarray:
     return frame.valid & (z_m >= z_min_m) & (z_m <= z_max_m)
 
 
-def intensity_image(frame: Frame, peak: float) -> np.ndarray:
-    """Intensity as 8-bit grey, with ``peak`` counts mapped to white."""
-    table = INTENSITY_CURVE[np.minimum(RAW_COUNTS * (255.0 / peak), 255.0).astype(np.uint8)]
-    return table[frame.intensity]
-
-
 class MainWindow(QtWidgets.QMainWindow):
     def __init__(self, camera: Camera, capture_dir: Path, fused_cloud: Path | None = None,
                  robot_port: str | None = None, serial_opener: Opener = open_serial,
-                 servo_port: str | None = None, servo_opener=None, servo_modes=None):
+                 servo_port: str | None = None, servo_opener=None, servo_modes=None,
+                 arm_config: Path | None = None):
         super().__init__()
         self.setWindowTitle("ME470 3D scanner")
-        self.resize(1500, 860)
+        self.resize(1560, 900)
+        self._arm_config = arm_config
 
         self._frame: Frame | None = None
         self._depth_range: tuple[float, float] | None = None
-        self._intensity_max = 0.0
-        self._image_size: tuple[int, int] | None = None
-        self._hover: tuple[int, int] | None = None
         self._view_initialised = False
         self._failed = False
         self._control_widgets: dict[str, QtWidgets.QWidget] = {}
@@ -179,6 +177,10 @@ class MainWindow(QtWidgets.QMainWindow):
             self._servo_args["servo_opener"] = servo_opener
 
         self._build_ui(camera)
+        # The wheel / trackpad never changes a value (dropdown, number box, slider): values
+        # change by clicking only. Camera settings are rebuilt later, so the filter sits on
+        # the application, not on each widget.
+        QtWidgets.QApplication.instance().installEventFilter(self)
 
         self._thread = AcquisitionThread(camera, capture_dir, self)
         self._thread.opened.connect(self._on_opened)
@@ -202,12 +204,17 @@ class MainWindow(QtWidgets.QMainWindow):
             "background: #5c1f1f; color: #ffffff; padding: 8px; font-weight: bold;")
         self._banner.hide()
 
+        self._main_tabs = QtWidgets.QTabWidget()
+        self._main_tabs.setDocumentMode(True)
+        self._main_tabs.addTab(self._build_cloud_view(), "Camera")
+        self._main_tabs.addTab(self._build_scan_plan(), "Scan plan")
+
         splitter = QtWidgets.QSplitter(QtCore.Qt.Orientation.Horizontal)
-        splitter.addWidget(self._build_image_views())
-        splitter.addWidget(self._build_cloud_view())
+        splitter.addWidget(self._main_tabs)
         splitter.addWidget(self._build_side_panel(camera))
-        splitter.setSizes([520, 660, 320])
-        splitter.setStretchFactor(1, 1)
+        splitter.setSizes([1130, 430])
+        splitter.setStretchFactor(0, 1)
+        splitter.setCollapsible(1, False)
 
         central = QtWidgets.QWidget()
         layout = QtWidgets.QVBoxLayout(central)
@@ -221,42 +228,23 @@ class MainWindow(QtWidgets.QMainWindow):
         self._frame_label = QtWidgets.QLabel("frame --")
         self._valid_label = QtWidgets.QLabel("valid --")
         self._centre_label = QtWidgets.QLabel("centre --")
-        self._hover_label = QtWidgets.QLabel("")
-        self.statusBar().addWidget(self._hover_label, 1)
         for label in (self._centre_label, self._valid_label, self._frame_label, self._fps_label):
             self.statusBar().addPermanentWidget(label)
         self.statusBar().showMessage("Connecting to the camera...")
 
-    def _build_image_views(self) -> QtWidgets.QWidget:
-        self._graphics = pg.GraphicsLayoutWidget()
-        self._graphics.ci.layout.setContentsMargins(6, 6, 6, 6)
+    def _build_scan_plan(self) -> QtWidgets.QWidget:
+        self.scan_plan = None
+        try:
+            from .scan_plan import ScanPlan
 
-        self._graphics.addLabel("Intensity", row=0, col=0, justify="left")
-        self._intensity_view = self._graphics.addViewBox(
-            row=1, col=0, lockAspect=True, invertY=True, enableMenu=False)
-        self._intensity_item = pg.ImageItem()
-        self._intensity_view.addItem(self._intensity_item)
-
-        self._graphics.addLabel("Depth", row=2, col=0, justify="left")
-        self._depth_view = self._graphics.addViewBox(
-            row=3, col=0, lockAspect=True, invertY=True, enableMenu=False)
-        self._depth_item = pg.ImageItem()
-        self._depth_item.setLookupTable(DEPTH_LUT)
-        self._depth_view.addItem(self._depth_item)
-        self._depth_bar = pg.ColorBarItem(values=(0.0, 1.0), colorMap=DEPTH_COLORMAP,
-                                          label="Depth (m)", interactive=False, width=14)
-        self._graphics.addItem(self._depth_bar, row=3, col=1)
-
-        # Marks the optical axis, which the centre-distance readout refers to.
-        self._centre_marks = []
-        for view in (self._intensity_view, self._depth_view):
-            mark = pg.ScatterPlotItem(symbol="+", size=16, pen=pg.mkPen("w", width=1))
-            view.addItem(mark)
-            self._centre_marks.append(mark)
-
-        self._mouse_proxy = pg.SignalProxy(self._graphics.scene().sigMouseMoved,
-                                           rateLimit=30, slot=self._on_mouse_moved)
-        return self._graphics
+            self.scan_plan = ScanPlan(load_model(self._arm_config), self)
+        except Exception as exc:
+            log.warning("Scan plan unavailable: %s", exc)
+            placeholder = QtWidgets.QLabel(f"Scan plan unavailable: {exc}")
+            placeholder.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
+            placeholder.setWordWrap(True)
+            return placeholder
+        return self.scan_plan.view
 
     def _build_cloud_view(self) -> QtWidgets.QWidget:
         self._cloud_view = None
@@ -304,7 +292,49 @@ class MainWindow(QtWidgets.QMainWindow):
     def _build_side_panel(self, camera: Camera) -> QtWidgets.QWidget:
         panel = QtWidgets.QWidget()
         layout = QtWidgets.QVBoxLayout(panel)
+        layout.setContentsMargins(6, 6, 6, 6)
 
+        self._robot_panel = RobotPanel(self._robot_port, self._serial_opener, **self._servo_args)
+        self._robot_panel.setTitle("Robot (runs the sequence stored on the Teensy)")
+        self._robot_panel.finish_requested.connect(self.show_fused_cloud)
+        self._robot_panel.state_changed.connect(lambda _: self._update_robot_chip())
+        estop = QtGui.QShortcut(QtGui.QKeySequence(QtCore.Qt.Key.Key_Escape), self)
+        estop.setContext(QtCore.Qt.ShortcutContext.ApplicationShortcut)
+        estop.activated.connect(self.emergency_stop)
+
+        # always visible: connection status and E-STOP (taken out of the robot box)
+        chips = QtWidgets.QHBoxLayout()
+        self._camera_chip = QtWidgets.QLabel()
+        self._robot_chip = QtWidgets.QLabel()
+        chips.addWidget(self._camera_chip)
+        chips.addSpacing(16)
+        chips.addWidget(self._robot_chip)
+        chips.addStretch(1)
+        layout.addLayout(chips)
+        self._set_chip(self._camera_chip, "Camera", "connecting", "busy")
+        self._update_robot_chip()
+        self._estop_button = self._robot_panel._estop_button
+        layout.addWidget(self._estop_button)
+
+        self._side_tabs = QtWidgets.QTabWidget()
+        self._side_tabs.addTab(self._scrolling(self._build_control_tab()), "Control")
+        self._side_tabs.addTab(self._scrolling(self._build_camera_tab(camera)), "Camera settings")
+        layout.addWidget(self._side_tabs, 1)
+        panel.setMinimumWidth(380)
+        return panel
+
+    def _build_control_tab(self) -> QtWidgets.QWidget:
+        tab = QtWidgets.QWidget()
+        layout = QtWidgets.QVBoxLayout(tab)
+        if self.scan_plan is not None:
+            layout.addWidget(self.scan_plan.controls)
+        layout.addWidget(self._robot_panel)
+        layout.addStretch(1)
+        return tab
+
+    def _build_camera_tab(self, camera: Camera) -> QtWidgets.QWidget:
+        tab = QtWidgets.QWidget()
+        layout = QtWidgets.QVBoxLayout(tab)
         camera_box = QtWidgets.QGroupBox("Camera")
         camera_layout = QtWidgets.QVBoxLayout(camera_box)
         self._camera_label = QtWidgets.QLabel("Connecting...")
@@ -326,20 +356,49 @@ class MainWindow(QtWidgets.QMainWindow):
                        self._native_ply_box, self._capture_label):
             camera_layout.addWidget(widget)
         layout.addWidget(camera_box)
+        layout.addWidget(self._build_settings_tab())
+        layout.addWidget(self._collapsible("Display (3D view)", self._build_display_tab()))
+        layout.addStretch(1)
+        return tab
 
-        self._robot_panel = RobotPanel(self._robot_port, self._serial_opener, **self._servo_args)
-        self._robot_panel.finish_requested.connect(self.show_fused_cloud)
-        layout.addWidget(self._robot_panel)
-        estop = QtGui.QShortcut(QtGui.QKeySequence(QtCore.Qt.Key.Key_Escape), self)
-        estop.setContext(QtCore.Qt.ShortcutContext.ApplicationShortcut)
-        estop.activated.connect(self._robot_panel.emergency_stop)
+    @staticmethod
+    def _collapsible(title: str, content: QtWidgets.QWidget) -> QtWidgets.QWidget:
+        """A section that opens and closes with a click on its title (starts closed)."""
+        box = QtWidgets.QWidget()
+        layout = QtWidgets.QVBoxLayout(box)
+        layout.setContentsMargins(0, 0, 0, 0)
+        button = QtWidgets.QToolButton()
+        button.setText(title)
+        button.setCheckable(True)
+        button.setToolButtonStyle(QtCore.Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        button.setArrowType(QtCore.Qt.ArrowType.RightArrow)
+        button.setStyleSheet("QToolButton { border: none; font-weight: bold; }")
+        content.setVisible(False)
 
-        tabs = QtWidgets.QTabWidget()
-        tabs.addTab(self._scrolling(self._build_settings_tab()), "Camera settings")
-        tabs.addTab(self._scrolling(self._build_display_tab()), "Display")
-        layout.addWidget(tabs, 1)
-        panel.setMinimumWidth(300)
-        return panel
+        def toggle(open_: bool) -> None:
+            content.setVisible(open_)
+            button.setArrowType(QtCore.Qt.ArrowType.DownArrow if open_
+                                else QtCore.Qt.ArrowType.RightArrow)
+        button.toggled.connect(toggle)
+        layout.addWidget(button)
+        layout.addWidget(content)
+        return box
+
+    @staticmethod
+    def _set_chip(label: QtWidgets.QLabel, name: str, text: str, kind: str) -> None:
+        label.setText(f"<span style='color:{CHIP_COLOURS[kind]}'>●</span> <b>{name}</b> {text}")
+
+    def _update_robot_chip(self) -> None:
+        state = self._robot_panel.state
+        kind = {"disconnected": "off", "idle": "ok", "stopped": "bad"}.get(state, "busy")
+        self._set_chip(self._robot_chip, "Robot", state.replace("disconnected", "not connected"),
+                       kind)
+
+    def emergency_stop(self) -> None:
+        """Esc / E-STOP: stops the robot and the scan preview."""
+        self._robot_panel.emergency_stop()
+        if self.scan_plan is not None:
+            self.scan_plan.stop()
 
     @staticmethod
     def _scrolling(widget: QtWidgets.QWidget) -> QtWidgets.QScrollArea:
@@ -409,7 +468,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _build_clip_box(self) -> QtWidgets.QGroupBox:
         box = QtWidgets.QGroupBox("Hide points (view only)")
-        box.setToolTip("Hides points outside the range in the depth map and the 3D view.\n"
+        box.setToolTip("Hides points outside the range in the 3D view.\n"
                        "Display only: captures still save every point.\n"
                        "To drop points from the data, use the camera's distance limits.")
         form = QtWidgets.QFormLayout(box)
@@ -485,6 +544,8 @@ class MainWindow(QtWidgets.QMainWindow):
         if info.simulated:
             details.append("Synthetic data, no camera attached")
         self._camera_label.setText("\n".join(details))
+        self._set_chip(self._camera_chip, "Camera", "simulated" if info.simulated else info.model,
+                       "ok")
         self._set_controls(controls)
         self.statusBar().showMessage("Camera connected", 3000)
 
@@ -512,6 +573,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._banner.setText(f"Camera error: {message}")
         self._banner.show()
         self._camera_label.setText("Not connected")
+        self._set_chip(self._camera_chip, "Camera", "error", "bad")
         self._stream_button.setEnabled(False)
         self._capture_button.setEnabled(False)
         self.statusBar().showMessage("Camera error")
@@ -667,14 +729,10 @@ class MainWindow(QtWidgets.QMainWindow):
         shown = self._shown(frame)
         near, far = self._update_depth_range(frame, shown)
         colour_indices = depth_colour_indices(frame, near, far, shown)
-        self._draw_images(frame, colour_indices)
-        self._depth_bar.setLevels((near, far))
         self._draw_cloud(frame, colour_indices, shown)
         self._update_readouts(frame)
         if not self._view_initialised:
             self._view_initialised = True
-            self._intensity_view.autoRange(padding=0)
-            self._depth_view.autoRange(padding=0)
             self.reset_view()
 
     def _update_depth_range(self, frame: Frame, shown: np.ndarray) -> tuple[float, float]:
@@ -691,20 +749,6 @@ class MainWindow(QtWidgets.QMainWindow):
             self._near_spin.setValue(near)
             self._far_spin.setValue(far)
         return self._depth_range or (0.0, 1.0)
-
-    def _draw_images(self, frame: Frame, colour_indices: np.ndarray) -> None:
-        peak = float(np.percentile(frame.intensity[::4, ::4], 99.5))
-        self._intensity_max = peak if not self._intensity_max else (
-            0.8 * self._intensity_max + 0.2 * peak)
-        # 8-bit images with no levels take pyqtgraph's direct-to-QImage path.
-        self._intensity_item.setImage(intensity_image(frame, max(self._intensity_max, 1.0)),
-                                      autoLevels=False)
-        self._depth_item.setImage(colour_indices, autoLevels=False)
-
-        if self._image_size != (frame.width, frame.height):
-            self._image_size = (frame.width, frame.height)
-            for mark in self._centre_marks:
-                mark.setData(pos=[(frame.width / 2, frame.height / 2)])
 
     def _draw_cloud(self, frame: Frame, colour_indices: np.ndarray, shown: np.ndarray) -> None:
         if self._cloud_item is None:
@@ -729,42 +773,31 @@ class MainWindow(QtWidgets.QMainWindow):
         depths = frame.xyz_m[..., 2][window][frame.valid[window]]
         self._centre_label.setText(
             f"centre {1000 * np.median(depths):.1f} mm" if depths.size else "centre no data")
-        self._update_hover_label()
-
-    def _on_mouse_moved(self, event) -> None:
-        position = event[0]
-        self._hover = None
-        if self._frame is not None:
-            for view in (self._intensity_view, self._depth_view):
-                if view.sceneBoundingRect().contains(position):
-                    point = view.mapSceneToView(position)
-                    col, row = int(np.floor(point.x())), int(np.floor(point.y()))
-                    if 0 <= row < self._frame.height and 0 <= col < self._frame.width:
-                        self._hover = (row, col)
-        self._update_hover_label()
-
-    def _update_hover_label(self) -> None:
-        if self._hover is None or self._frame is None:
-            self._hover_label.setText("")
-            return
-        row, col = self._hover
-        frame = self._frame
-        text = f"pixel ({col}, {row})   intensity {int(frame.intensity[row, col])}"
-        if frame.valid[row, col]:
-            x, y, z = 1000 * frame.xyz_m[row, col]
-            text += f"   X {x:.1f}  Y {y:.1f}  Z {z:.1f} mm"
-        else:
-            text += "   no depth"
-        self._hover_label.setText(text)
 
     # lifecycle ---------------------------------------------------------------
 
+    def eventFilter(self, obj, event) -> bool:
+        if (event.type() == QtCore.QEvent.Type.Wheel and isinstance(obj, VALUE_WIDGETS)
+                and not (isinstance(obj, QtWidgets.QComboBox) and obj.view().isVisible())
+                and self.isAncestorOf(obj)):
+            # scroll the panel the box sits in instead of changing its value
+            parent = obj.parentWidget()
+            while parent is not None and not isinstance(parent, QtWidgets.QAbstractScrollArea):
+                parent = parent.parentWidget()
+            if parent is not None:
+                QtWidgets.QApplication.sendEvent(parent.viewport(), event)
+            return True
+        return super().eventFilter(obj, event)
+
     def save_screenshot(self, path: Path) -> bool:
-        """Save the whole window (image views, 3D view and side panel) as an image."""
+        """Save the whole window (the visible tab, side panel) as an image."""
         return self.grab().save(str(path))
 
     def closeEvent(self, event) -> None:
+        QtWidgets.QApplication.instance().removeEventFilter(self)
         self._robot_panel.shutdown()  # stops a running scan before the port closes
+        if self.scan_plan is not None:
+            self.scan_plan.shutdown()
         self._timer.stop()
         self._thread.shutdown()
         self._thread.wait(5000)

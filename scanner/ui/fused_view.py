@@ -86,7 +86,7 @@ class FusedCloudWindow(QtWidgets.QMainWindow):
             f"{cloud.path.name}:  {len(cloud.points):,} points,  "
             f"{size[0]:.0f} x {size[1]:.0f} x {size[2]:.0f} (file units, mm from the pipeline)."
             + ("" if cloud.has_file_colours else "  Coloured by height.")
-            + "   Drag to orbit, scroll to zoom, Ctrl+drag to pan.")
+            + "   Trackpad: swipe = pan, Shift+swipe = orbit, pinch = zoom. Mouse: drag = orbit, wheel = zoom, Ctrl+drag = pan.")
         info.setWordWrap(True)
         self._size_spin = QtWidgets.QDoubleSpinBox()
         self._size_spin.setRange(1.0, 10.0)

@@ -34,6 +34,7 @@ def test_preview_streams_captures_and_shuts_down(tmp_path):
         assert "SIM0001" in window.windowTitle()
         assert window._capture_button.isEnabled()
         assert "Scan3dFlyingPixelsDistanceThreshold" in window._control_widgets
+        window._side_tabs.setCurrentIndex(1)   # Camera settings tab
         assert window._setting_forms["Noise filters"][0].isVisibleTo(window)
         assert not window._setting_forms["Other"][0].isVisibleTo(window)
 
