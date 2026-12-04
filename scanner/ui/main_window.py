@@ -176,6 +176,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if servo_opener is not None:
             self._servo_args["servo_opener"] = servo_opener
 
+        self._forwarding_wheel = False
         self._build_ui(camera)
         # The wheel / trackpad never changes a value (dropdown, number box, slider): values
         # change by clicking only. Camera settings are rebuilt later, so the filter sits on
@@ -777,7 +778,9 @@ class MainWindow(QtWidgets.QMainWindow):
     # lifecycle ---------------------------------------------------------------
 
     def eventFilter(self, obj, event) -> bool:
-        if (event.type() == QtCore.QEvent.Type.Wheel and isinstance(obj, VALUE_WIDGETS)
+        if (event.type() == QtCore.QEvent.Type.Wheel and not self._forwarding_wheel
+                and isinstance(obj, VALUE_WIDGETS)
+                and not isinstance(obj, QtWidgets.QScrollBar)   # scroll bars scroll as usual
                 and not (isinstance(obj, QtWidgets.QComboBox) and obj.view().isVisible())
                 and self.isAncestorOf(obj)):
             # scroll the panel the box sits in instead of changing its value
@@ -785,7 +788,11 @@ class MainWindow(QtWidgets.QMainWindow):
             while parent is not None and not isinstance(parent, QtWidgets.QAbstractScrollArea):
                 parent = parent.parentWidget()
             if parent is not None:
-                QtWidgets.QApplication.sendEvent(parent.viewport(), event)
+                self._forwarding_wheel = True     # never filter the event we pass on
+                try:
+                    QtWidgets.QApplication.sendEvent(parent.verticalScrollBar(), event)
+                finally:
+                    self._forwarding_wheel = False
             return True
         return super().eventFilter(obj, event)
 

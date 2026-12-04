@@ -150,7 +150,7 @@ def test_scan_plan_picks_the_range_and_previews_the_ticked_views():
         plan.shutdown()
 
 
-def test_the_wheel_never_changes_a_value(tmp_path):
+def test_the_wheel_never_changes_a_value(tmp_path, capfd):
     app = _app()
     from PySide6 import QtCore, QtGui, QtWidgets
     from scanner.camera import SimulatedCamera
@@ -172,5 +172,21 @@ def test_the_wheel_never_changes_a_value(tmp_path):
                                           QtCore.Qt.ScrollPhase.NoScrollPhase, False)
                 QtWidgets.QApplication.sendEvent(widget, wheel)
             assert value() == before, widget
+        # the wheel over the panel's own scroll bar scrolls it (no endless forwarding)
+        window._side_tabs.setCurrentIndex(1)   # Camera settings: tall enough to scroll
+        window.resize(1560, 500)
+        app.processEvents()
+        area = window._side_tabs.currentWidget()
+        bar = area.verticalScrollBar()
+        assert bar.maximum() > 0
+        bar.setValue(0)
+        pos = QtCore.QPointF(3, 3)
+        wheel = QtGui.QWheelEvent(pos, bar.mapToGlobal(pos), QtCore.QPoint(0, 0),
+                                  QtCore.QPoint(0, -120), QtCore.Qt.MouseButton.NoButton,
+                                  QtCore.Qt.KeyboardModifier.NoModifier,
+                                  QtCore.Qt.ScrollPhase.NoScrollPhase, False)
+        QtWidgets.QApplication.sendEvent(bar, wheel)
+        assert bar.value() > 0
+        assert "eventFilter" not in capfd.readouterr().err   # no error loop
     finally:
         window.close()
