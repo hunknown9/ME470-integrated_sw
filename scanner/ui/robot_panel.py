@@ -19,6 +19,7 @@ from ..robot.servo import (HOLD_VLIM_RAD_S, J3_POS_MAX_DEG, J3_ZERO_DEG, ServoLi
                            clamp_vlim, open_damiao)
 from ..robot.teensy import (CMD_HOME, CMD_POSITION, CMD_START_SCAN, CMD_STOP, DIR_SETUP_S, Opener,
                             TeensyEvent, TeensyLink, list_ports, move_duration_s, open_serial)
+from .theme import AMBER, GREEN, RED, TEXT, mono_font, set_role, set_variant
 
 # If the Teensy has not announced the scan this long after start_scan was sent,
 # it is probably running a sketch older than v18.
@@ -28,14 +29,7 @@ LOG_LINES = 200
 # States in which the arm may be moving (or about to): E-Stop matters, other commands wait.
 MOVING_STATES = ("starting", "scanning", "homing")
 
-START_STYLE = "QPushButton:enabled { background: #2e7d32; color: white; font-weight: bold; }"
-HOME_STYLE = "QPushButton:enabled { background: #6d5a1f; color: white; font-weight: bold; }"
-FINISH_STYLE = "QPushButton:enabled { background: #1f5f9e; color: white; font-weight: bold; }"
-ESTOP_STYLE = ("QPushButton { background: #c62828; color: white; font-weight: bold; font-size: 16px;"
-               " border: 2px solid #ff8a80; border-radius: 4px; }"
-               "QPushButton:disabled { background: #5a2a2a; color: #b0a0a0; border-color: #6a3a3a; }"
-               "QPushButton:pressed { background: #8e0000; }")
-STATUS_COLOURS = {"idle": "#e6e6e6", "busy": "#ffd54f", "done": "#81c784", "alarm": "#ff6e6e"}
+STATUS_COLOURS = {"idle": TEXT, "busy": AMBER, "done": GREEN, "alarm": RED}
 
 
 class RobotPanel(QtWidgets.QGroupBox):
@@ -79,24 +73,30 @@ class RobotPanel(QtWidgets.QGroupBox):
 
     def _build(self) -> None:
         layout = QtWidgets.QVBoxLayout(self)
+        layout.setSpacing(10)
 
-        port_row = QtWidgets.QHBoxLayout()
+        ports = QtWidgets.QGridLayout()
+        ports.setHorizontalSpacing(8)
+        ports.setVerticalSpacing(6)
+        ports.setColumnStretch(1, 1)
         self._port_combo = self._make_port_combo(
             "Serial port of the Teensy. Close the Arduino Serial Monitor\n"
             "first: only one program can use the port.")
         self._refresh_button = QtWidgets.QToolButton()
-        self._refresh_button.setText("⟳")
+        self._refresh_button.setText("↻")
         self._refresh_button.setToolTip("Look for serial ports again")
         self._refresh_button.clicked.connect(lambda: self.refresh_ports())
         self._connect_button = QtWidgets.QPushButton("Connect")
+        set_variant(self._connect_button, "primary")
+        self._connect_button.setToolTip("Opens the J1/J2 port (and the J3 port if J3 is ticked).\n"
+                                        "Connecting does not move the arm.")
         self._connect_button.clicked.connect(self._toggle_connection)
-        port_row.addWidget(QtWidgets.QLabel("J1/J2"))
-        port_row.addWidget(self._port_combo, 1)
-        port_row.addWidget(self._refresh_button)
-        port_row.addWidget(self._connect_button)
-        layout.addLayout(port_row)
+        j12_label = QtWidgets.QLabel("J1/J2")
+        j12_label.setToolTip("Steppers J1 and J2, driven by the Teensy")
+        ports.addWidget(j12_label, 0, 0)
+        ports.addWidget(self._port_combo, 0, 1)
+        ports.addWidget(self._refresh_button, 0, 2)
 
-        servo_row = QtWidgets.QHBoxLayout()
         self._servo_box = QtWidgets.QCheckBox("J3")
         self._servo_box.setToolTip(
             "Move the J3 servo in the scan: zero pose -> high-angle limit "
@@ -104,47 +104,59 @@ class RobotPanel(QtWidgets.QGroupBox):
             f"Put the forearm straight up (zero, about {J3_ZERO_DEG:g} motor deg) before Start Scan.\n"
             "J3 is disabled at the end of the scan and on E-STOP: support the forearm.")
         self._servo_combo = self._make_port_combo("Serial port of the Damiao USB-to-CAN board.")
-        servo_row.addWidget(self._servo_box)
-        servo_row.addWidget(self._servo_combo, 1)
-        layout.addLayout(servo_row)
+        ports.addWidget(self._servo_box, 1, 0)
+        ports.addWidget(self._servo_combo, 1, 1, 1, 2)
+        ports.addWidget(self._connect_button, 2, 0, 1, 3)
+        layout.addLayout(ports)
 
+        status = QtWidgets.QFrame()
+        status.setObjectName("inset")
+        status_layout = QtWidgets.QVBoxLayout(status)
+        status_layout.setContentsMargins(12, 10, 12, 10)
+        status_layout.setSpacing(4)
         self._status_label = QtWidgets.QLabel()
         self._status_label.setWordWrap(True)
         font = self._status_label.font()
-        font.setPointSizeF(font.pointSizeF() * 1.15)
-        font.setBold(True)
+        font.setPointSizeF(font.pointSizeF() * 1.1)
+        font.setWeight(QtGui.QFont.Weight.DemiBold)
         self._status_label.setFont(font)
-        self._position_label = QtWidgets.QLabel("J1 --   J2 --")
-        self._servo_label = QtWidgets.QLabel("J3 not used")
-        layout.addWidget(self._status_label)
-        layout.addWidget(self._position_label)
-        layout.addWidget(self._servo_label)
+        self._position_label = set_role(QtWidgets.QLabel("J1 --   J2 --"), "mono")
+        self._servo_label = set_role(QtWidgets.QLabel("J3 not used"), "mono")
+        self._servo_label.setWordWrap(True)
+        status_layout.addWidget(self._status_label)
+        status_layout.addWidget(self._position_label)
+        status_layout.addWidget(self._servo_label)
+        layout.addWidget(status)
 
         buttons = QtWidgets.QHBoxLayout()
+        buttons.setSpacing(6)
         self._start_button = QtWidgets.QPushButton("Start Scan")
-        self._start_button.setStyleSheet(START_STYLE)
+        set_variant(self._start_button, "success")
         self._start_button.setToolTip("Runs the scan sequence stored on the Teensy\n"
                                       "(v18: wp6 -> wp3 -> wp1 -> home, waiting at each waypoint),\n"
                                       "with J3 if ticked.")
         self._start_button.clicked.connect(self.start_scan)
         self._home_button = QtWidgets.QPushButton("Home")
-        self._home_button.setStyleSheet(HOME_STYLE)
+        set_variant(self._home_button, "warning")
         self._home_button.setToolTip("J1 and J2 back to 0, 0: the pose the arm was in when the\n"
                                      "Teensy started. J3 does not move (it is disabled).\n"
                                      "E-Stop works during this move too.")
         self._home_button.clicked.connect(self.go_home)
         self._finish_button = QtWidgets.QPushButton("Finish")
-        self._finish_button.setStyleSheet(FINISH_STYLE)
+        set_variant(self._finish_button, "primary")
         self._finish_button.setToolTip("Shows the fused point cloud.")
         self._finish_button.clicked.connect(self.finish_requested)
-        for button in (self._start_button, self._home_button, self._finish_button):
+        for button, stretch in ((self._start_button, 2), (self._home_button, 1),
+                                (self._finish_button, 1)):
             button.setMinimumHeight(34)
-            buttons.addWidget(button)
+            button.setMinimumWidth(0)
+            buttons.addWidget(button, stretch)
         layout.addLayout(buttons)
 
-        self._estop_button = QtWidgets.QPushButton("E-STOP  (Esc)")
-        self._estop_button.setStyleSheet(ESTOP_STYLE)
+        self._estop_button = QtWidgets.QPushButton("E-STOP   ·   Esc")
+        set_variant(self._estop_button, "danger")
         self._estop_button.setMinimumHeight(48)
+        self._estop_button.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
         self._estop_button.setToolTip(
             "Stops J1/J2 where they are and disables J3 (it goes limp: support the forearm).\n"
             "Software stop over USB: if a cable or this program fails, use the power switches.")
@@ -154,9 +166,9 @@ class RobotPanel(QtWidgets.QGroupBox):
         self._log = QtWidgets.QPlainTextEdit()
         self._log.setReadOnly(True)
         self._log.setMaximumBlockCount(LOG_LINES)
-        self._log.setFixedHeight(90)
-        self._log.setFont(QtGui.QFontDatabase.systemFont(QtGui.QFontDatabase.SystemFont.FixedFont))
-        self._log.setPlaceholderText("Teensy messages")
+        self._log.setFixedHeight(110)
+        self._log.setFont(mono_font())
+        self._log.setPlaceholderText("Teensy messages appear here")
         layout.addWidget(self._log)
 
         self._countdown = QtCore.QTimer(self)
@@ -172,7 +184,9 @@ class RobotPanel(QtWidgets.QGroupBox):
         combo.setEditable(True)
         combo.setToolTip(tooltip)
         combo.setSizePolicy(QtWidgets.QSizePolicy.Policy.Expanding, QtWidgets.QSizePolicy.Policy.Fixed)
-        combo.setMinimumContentsLength(8)
+        combo.setMinimumContentsLength(6)
+        combo.setSizeAdjustPolicy(
+            QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         return combo
 
     def refresh_ports(self, prefer: str | None = None, servo_prefer: str | None = None) -> None:
@@ -522,6 +536,11 @@ class RobotPanel(QtWidgets.QGroupBox):
         for widget in (self._port_combo, self._refresh_button, self._servo_box, self._servo_combo):
             widget.setEnabled(not any_link)
         self._connect_button.setText("Disconnect" if any_link else "Connect")
+        variant = "" if any_link else "primary"
+        if self._connect_button.property("variant") != variant:
+            set_variant(self._connect_button, variant)
+            self._connect_button.style().unpolish(self._connect_button)
+            self._connect_button.style().polish(self._connect_button)
         if not self.servo_used:
             self._servo_label.setText("J3 not used")
         if self.state == "disconnected" and not self._status_label.text():

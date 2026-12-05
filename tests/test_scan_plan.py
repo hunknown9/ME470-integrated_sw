@@ -173,6 +173,7 @@ def test_the_wheel_never_changes_a_value(tmp_path, capfd):
                 QtWidgets.QApplication.sendEvent(widget, wheel)
             assert value() == before, widget
         # the wheel over the panel's own scroll bar scrolls it (no endless forwarding)
+        wait_until(app, lambda: window._control_widgets)   # the camera's settings are listed
         window._side_tabs.setCurrentIndex(1)   # Camera settings: tall enough to scroll
         window.resize(1560, 500)
         app.processEvents()

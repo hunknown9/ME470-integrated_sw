@@ -73,8 +73,10 @@ class FusedCloudWindow(QtWidgets.QMainWindow):
 
         from .cloud_view import CursorGLViewWidget
 
+        from .theme import VIEWER_BG, set_role
+
         self._view = CursorGLViewWidget()
-        self._view.setBackgroundColor("#0c0c10")
+        self._view.setBackgroundColor(VIEWER_BG)
         self._item = gl.GLScatterPlotItem(pos=cloud.points, color=cloud.colours, size=3.0,
                                           pxMode=True)
         self._item.setGLOptions("opaque")
@@ -82,11 +84,12 @@ class FusedCloudWindow(QtWidgets.QMainWindow):
         self._view.pick_item = self._item
 
         size = cloud.extent
-        info = QtWidgets.QLabel(
-            f"{cloud.path.name}:  {len(cloud.points):,} points,  "
-            f"{size[0]:.0f} x {size[1]:.0f} x {size[2]:.0f} (file units, mm from the pipeline)."
-            + ("" if cloud.has_file_colours else "  Coloured by height.")
-            + "   Trackpad: swipe = pan, Shift+swipe = orbit, pinch = zoom. Mouse: drag = orbit, wheel = zoom, Ctrl+drag = pan.")
+        info = set_role(QtWidgets.QLabel(
+            f"{cloud.path.name}  ·  {len(cloud.points):,} points  ·  "
+            f"{size[0]:.0f} x {size[1]:.0f} x {size[2]:.0f} (file units, mm from the pipeline)"
+            + ("" if cloud.has_file_colours else "  ·  coloured by height")), "hint")
+        info.setToolTip("Trackpad: swipe = pan, Shift+swipe = orbit, pinch = zoom.\n"
+                        "Mouse: drag = orbit, wheel = zoom, Ctrl+drag = pan.")
         info.setWordWrap(True)
         self._size_spin = QtWidgets.QDoubleSpinBox()
         self._size_spin.setRange(1.0, 10.0)
@@ -96,10 +99,13 @@ class FusedCloudWindow(QtWidgets.QMainWindow):
         reset = QtWidgets.QPushButton("Reset view")
         reset.clicked.connect(self.reset_view)
 
-        bar = QtWidgets.QHBoxLayout()
-        bar.setContentsMargins(8, 4, 8, 4)
+        bar_frame = QtWidgets.QFrame()
+        bar_frame.setObjectName("bottomBar")
+        bar = QtWidgets.QHBoxLayout(bar_frame)
+        bar.setContentsMargins(14, 8, 14, 8)
+        bar.setSpacing(10)
         bar.addWidget(info, 1)
-        bar.addWidget(QtWidgets.QLabel("Point size"))
+        bar.addWidget(set_role(QtWidgets.QLabel("Point size"), "hint"))
         bar.addWidget(self._size_spin)
         bar.addWidget(reset)
         central = QtWidgets.QWidget()
@@ -107,7 +113,7 @@ class FusedCloudWindow(QtWidgets.QMainWindow):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
         layout.addWidget(self._view, 1)
-        layout.addLayout(bar)
+        layout.addWidget(bar_frame)
         self.setCentralWidget(central)
         self.reset_view()
 

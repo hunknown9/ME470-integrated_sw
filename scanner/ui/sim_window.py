@@ -19,6 +19,7 @@ from ..arm.planning import model_for_cube, plan_views
 from ..arm.coverage import FACES, best_view_cos, patch_quads, seen_counts
 from ..arm.safety import arm_points
 from .cloud_view import CursorGLViewWidget
+from .theme import GREEN, RED, VIEWER_BG, apply_theme, mono_font, set_variant
 
 ARM_COLOUR = (0.85, 0.85, 0.9, 1.0)
 JOINT_COLOUR = (1.0, 0.75, 0.2, 1.0)
@@ -26,8 +27,8 @@ CAMERA_COLOUR = (0.3, 0.85, 1.0, 1.0)
 BOX_COLOUR = (0.9, 0.45, 0.3, 1.0)
 SPHERE_COLOUR = (0.5, 0.5, 0.6, 0.35)
 TARGET_COLOUR = (0.4, 1.0, 0.4, 1.0)
-WARN_STYLE = "color: #ff6e6e;"
-OK_STYLE = "color: #81c784;"
+WARN_STYLE = f"color: {RED};"
+OK_STYLE = f"color: {GREEN};"
 SPEEDS = (1.0, 2.0, 5.0, 10.0)
 # Object patches: colour by how many views see the patch clearly (index = count, last = more)
 COUNT_COLOURS = np.array([(0.22, 0.22, 0.25, 1.0), (0.95, 0.75, 0.15, 1.0),
@@ -137,7 +138,7 @@ class SimWindow(QtWidgets.QMainWindow):
 
     def _build_view(self) -> QtWidgets.QWidget:
         v = CursorGLViewWidget()
-        v.setBackgroundColor("#101015")
+        v.setBackgroundColor(VIEWER_BG)
         m = self.model
         grid = gl.GLGridItem()
         grid.setSize(2400, 2400)
@@ -215,13 +216,12 @@ class SimWindow(QtWidgets.QMainWindow):
         lay.addWidget(self._status)
         self._readout = QtWidgets.QLabel()
         self._readout.setWordWrap(True)
-        self._readout.setFont(QtGui.QFontDatabase.systemFont(QtGui.QFontDatabase.SystemFont.FixedFont))
+        self._readout.setFont(mono_font())
         lay.addWidget(self._readout)
 
         stop = QtWidgets.QPushButton("E-STOP  (Esc)")
         stop.setMinimumHeight(40)
-        stop.setStyleSheet("QPushButton { background: #c62828; color: white; font-weight: bold; "
-                           "font-size: 15px; }")
+        set_variant(stop, "danger")
         stop.clicked.connect(self.emergency_stop)
         lay.addWidget(stop)
 
@@ -247,8 +247,7 @@ class SimWindow(QtWidgets.QMainWindow):
         scan = QtWidgets.QGroupBox("Scan sequence (config [scan])")
         sl = QtWidgets.QFormLayout(scan)
         self._scan_button = QtWidgets.QPushButton("Run scan")
-        self._scan_button.setStyleSheet("QPushButton:enabled { background: #2e7d32; color: white; "
-                                        "font-weight: bold; }")
+        set_variant(self._scan_button, "success")
         self._scan_button.clicked.connect(self.run_scan)
         self._speed = QtWidgets.QComboBox()
         for s in SPEEDS:
@@ -273,7 +272,7 @@ class SimWindow(QtWidgets.QMainWindow):
         cl.addWidget(self._cov_mode)
         self._cov_label = QtWidgets.QLabel()
         self._cov_label.setWordWrap(True)
-        self._cov_label.setFont(QtGui.QFontDatabase.systemFont(QtGui.QFontDatabase.SystemFont.FixedFont))
+        self._cov_label.setFont(mono_font())
         cl.addWidget(self._cov_label)
         lay.addWidget(covbox)
 
@@ -299,7 +298,7 @@ class SimWindow(QtWidgets.QMainWindow):
         ol.addRow(plan)
         self._plan_label = QtWidgets.QLabel("No plan: Run scan uses [scan] order from robot.toml.")
         self._plan_label.setWordWrap(True)
-        self._plan_label.setFont(QtGui.QFontDatabase.systemFont(QtGui.QFontDatabase.SystemFont.FixedFont))
+        self._plan_label.setFont(mono_font())
         ol.addRow(self._plan_label)
         lay.addWidget(objbox)
 
@@ -312,7 +311,7 @@ class SimWindow(QtWidgets.QMainWindow):
         cdl.addWidget(self._cand_show)
         self._cand_label = QtWidgets.QLabel()
         self._cand_label.setWordWrap(True)
-        self._cand_label.setFont(QtGui.QFontDatabase.systemFont(QtGui.QFontDatabase.SystemFont.FixedFont))
+        self._cand_label.setFont(mono_font())
         cdl.addWidget(self._cand_label)
         crow = QtWidgets.QHBoxLayout()
         cgo = QtWidgets.QPushButton("Go to candidate")
@@ -381,7 +380,7 @@ class SimWindow(QtWidgets.QMainWindow):
         self._log.setReadOnly(True)
         self._log.setMaximumBlockCount(300)
         self._log.setFixedHeight(130)
-        self._log.setFont(QtGui.QFontDatabase.systemFont(QtGui.QFontDatabase.SystemFont.FixedFont))
+        self._log.setFont(mono_font())
         lay.addWidget(self._log)
         lay.addStretch(1)
         self._fill_poses()
@@ -410,7 +409,7 @@ class SimWindow(QtWidgets.QMainWindow):
         for name, q in self.model.poses.items():
             item = QtWidgets.QListWidgetItem(f"{name:8s} " + " ".join(f"{v:7.1f}" for v in np.degrees(q)))
             item.setData(QtCore.Qt.ItemDataRole.UserRole, name)
-            item.setFont(QtGui.QFontDatabase.systemFont(QtGui.QFontDatabase.SystemFont.FixedFont))
+            item.setFont(mono_font())
             self._pose_list.addItem(item)
         if self._pose_list.count():
             self._pose_list.setCurrentRow(0)
@@ -473,7 +472,7 @@ class SimWindow(QtWidgets.QMainWindow):
             problems = pose_problems(self.model, q)
             text = " ".join(f"{v:7.1f}" for v in np.degrees(q)) + ("   ! " + problems[0] if problems else "")
             item = QtWidgets.QListWidgetItem(text)
-            item.setFont(QtGui.QFontDatabase.systemFont(QtGui.QFontDatabase.SystemFont.FixedFont))
+            item.setFont(mono_font())
             if problems:
                 item.setForeground(QtGui.QColor("#ff8a80"))
             self._ik_list.addItem(item)
@@ -845,11 +844,8 @@ def run_sim(config: Path | None = None, screenshot: Path | None = None,
             duration_s: float | None = None) -> int:
     import sys
 
-    from . import _dark_palette
-
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(sys.argv[:1])
-    app.setStyle("Fusion")
-    app.setPalette(_dark_palette(QtGui))
+    apply_theme(app)
     window = SimWindow(config)
     window.show()
     if duration_s is not None:
