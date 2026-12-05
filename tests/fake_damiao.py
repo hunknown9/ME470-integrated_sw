@@ -92,3 +92,22 @@ class FakeDamiao:
 
 def opener_for(fake: FakeDamiao):
     return lambda port: (fake, fake)
+
+
+class FakeChain:
+    """The CAN board with several FakeDamiao motors on it (J3..J6)."""
+
+    def __init__(self, motors: dict[str, FakeDamiao]):
+        self.motors = motors
+        self.closed = False
+
+    def poll_feedback_once(self) -> None:
+        for m in self.motors.values():
+            m.poll_feedback_once()
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def chain_opener_for(motors: dict[str, FakeDamiao]):
+    return lambda port, joints: (FakeChain(motors), motors)

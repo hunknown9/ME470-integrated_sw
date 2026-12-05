@@ -1,4 +1,4 @@
-"""A stand-in for the Teensy's serial port that answers like stepper_bench_test.ino v18.
+"""A stand-in for the Teensy's serial port that answers like stepper_bench_test.ino v18/v19.
 
 No hardware: it only prints the lines the sketch would print, on a faster clock.
 """
@@ -12,11 +12,14 @@ import time
 PULSES_PER_DEG = {"J1": 1000 * 10 * 28 / 22 / 360, "J2": 1000 * 50 / 360}
 SPEED_DEG_S = 10.0
 
+GOTO_MIN = (-45.0, -65.0)   # kMinDeg / kMaxDeg of sketch v19
+GOTO_MAX = (45.0, 80.0)
+
 SCAN_ORDER = [("wp6", 30.0, 62.0), ("wp3", 0.0, 62.0), ("wp1", -30.0, 62.0), ("home", 0.0, 0.0)]
 
 
 class FakeTeensy:
-    def __init__(self, move_s: float = 0.15, wait_s: float = 0.3, version: str = "v18",
+    def __init__(self, move_s: float = 0.15, wait_s: float = 0.3, version: str = "v19",
                  pulse_scale: float | None = None):
         """``pulse_scale`` set: print the move plan like the sketch (pulses scaled down by
         this factor so tests run fast) and take as long as the sketch would for those
@@ -34,6 +37,7 @@ class FakeTeensy:
         self._pending = b""
         self._worker: threading.Thread | None = None
         self.j1 = self.j2 = 0.0
+        self.gotos: list[tuple[float, float, float]] = []   # (J1, J2, speed) of each goto run
 
     # SerialPort interface -------------------------------------------------------------
 
@@ -82,6 +86,8 @@ class FakeTeensy:
             self._in.clear()
             self._worker = threading.Thread(target=self._home, daemon=True)
             self._worker.start()
+        elif cmd.startswith("goto") and self.version >= "v19":
+            self._goto(cmd)
         elif cmd == "pos":
             self._position()
         else:
@@ -104,6 +110,34 @@ class FakeTeensy:
             self.j1, self.j2 = self.j1 / 2, self.j2 / 2
             return
         self.j1 = self.j2 = 0.0
+        self._print("done")
+        self._position()
+
+    def _goto(self, cmd: str) -> None:
+        try:
+            j1, j2, speed = (float(x) for x in cmd.split()[1:4])
+        except ValueError:
+            self._print("goto rejected: expected 'goto <J1 deg> <J2 deg> [deg/s]'")
+            return
+        for name, v, lo, hi in (("J1", j1, GOTO_MIN[0], GOTO_MAX[0]), ("J2", j2, GOTO_MIN[1], GOTO_MAX[1])):
+            if not lo <= v <= hi:
+                self._print(f"goto rejected: {name} {v:+.2f} deg outside {lo:+.1f}..{hi:+.1f}")
+                return
+        self._print(f"--- goto: J1 {j1:+.2f} deg, J2 {j2:+.2f} deg at {speed:.2f} deg/s ---")
+        self.gotos.append((j1, j2, speed))
+        self._in.clear()
+        self._worker = threading.Thread(target=self._run_goto, args=(j1, j2), daemon=True)
+        self._worker.start()
+
+    def _run_goto(self, j1: float, j2: float) -> None:
+        if j1 == self.j1 and j2 == self.j2:
+            self._print("already there")
+            return
+        start = (self.j1, self.j2)
+        if self._stopped(self.move_s):
+            self.j1, self.j2 = (start[0] + j1) / 2, (start[1] + j2) / 2
+            return
+        self.j1, self.j2 = j1, j2
         self._print("done")
         self._position()
 

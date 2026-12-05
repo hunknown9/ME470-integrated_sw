@@ -29,7 +29,7 @@ _share_opengl_contexts()
 
 def run_preview(camera: Camera, capture_dir: Path, screenshot: Path | None = None,
                 duration_s: float | None = None, fused_cloud: Path | None = None,
-                robot_port: str | None = None, servo_port: str | None = None) -> int:
+                robot_port: str | None = None, can_port: str | None = None) -> int:
     """Open the live preview window and run until it is closed.
 
     ``duration_s`` closes the window automatically, saving ``screenshot`` first
@@ -44,7 +44,7 @@ def run_preview(camera: Camera, capture_dir: Path, screenshot: Path | None = Non
     app.setPalette(_dark_palette(QtGui))
 
     window = MainWindow(camera, capture_dir, fused_cloud=fused_cloud, robot_port=robot_port,
-                        servo_port=servo_port)
+                        can_port=can_port)
     window.show()
 
     if duration_s is not None:

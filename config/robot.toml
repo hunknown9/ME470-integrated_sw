@@ -15,11 +15,12 @@ theta_offset_deg = [0.0, -90.0, -90.0, 0.0, 0.0, 0.0]   # joint angle 0 = DH the
 
 [joints]
 names = ["J1", "J2", "J3", "J4", "J5", "J6"]
-# Limits (user, 2026-11-23). J2 +: tilts towards the object. J3 / J5 +-95 until measured.
+# Limits (user, 2026-11-23; J2 max 65 -> 80 on 2026-12-04, user). J2 +: tilts towards the object.
+# J3 / J5 +-95 until measured.
 # J1: IK needs about -14..+44 over the scan sphere. J4 / J6: cable limits; IK needs J4 down to
 # about -161, J6 down to about -127.
 min_deg = [-45.0, -65.0, -95.0, -170.0, -95.0, -180.0]
-max_deg = [45.0, 65.0, 95.0, 170.0, 95.0, 180.0]
+max_deg = [45.0, 80.0, 95.0, 170.0, 95.0, 180.0]
 # Speed and acceleration limits at the joint. J1/J2 as in the stepper sketch (10 deg/s).
 max_speed_deg_s = [10.0, 10.0, 20.0, 20.0, 20.0, 20.0]
 max_accel_deg_s2 = [20.0, 20.0, 40.0, 40.0, 40.0, 40.0]
@@ -84,6 +85,56 @@ object_clearance_mm = 30.0    # and this far from the object box
 [sim]
 update_hz = 50.0
 speed_factor = 1.0            # 2 = simulate twice as fast as the real arm
+
+[hardware]
+# How the app drives the real arm (scanner/robot/). Angles in degrees.
+# J1, J2: steppers on the Teensy (sketch stepper_bench_test.ino v19, "goto" command). These numbers
+# must match the sketch's kAxes / kSpeedDegPerSec / ramp: the app uses them to time each move so
+# J3..J6 arrive together with J1/J2. The Teensy counts from where the arm was at its start-up,
+# so power it up (or upload) with J1/J2 at the zero pose.
+teensy_gear_ratio = [10.0, 50.0]            # motor rev per gearbox output rev (J1, J2)
+teensy_belt_ratio = [1.2727272727, 1.0]     # gearbox output rev per joint rev (J1 belt 28/22)
+teensy_pulses_per_motor_rev = [1000.0, 1000.0]
+teensy_max_speed_deg_s = 10.0               # kSpeedDegPerSec
+
+# J3..J6: Damiao actuators on one CAN chain (USB-to-CAN board, dm-serial). CAN IDs set 2026-12-04
+# (ME470-control motor_tests/damiao/common.py). Motor encoder angle (deg):
+#     motor = zero_motor_deg + direction * motor_per_joint * joint angle
+# zero_motor_deg: the encoder reading with the arm at the zero pose (all joints 0, arm straight up).
+# direction: +1 if the encoder angle grows when the joint turns in its + direction, -1 if it shrinks.
+# NOT MEASURED YET (user will measure, 2026-12-04): a joint without zero_motor_deg and direction
+# cannot be enabled; the Robot box shows the raw encoder angles to measure them.
+# motor_min_deg / motor_max_deg: the motor's own position limits (5 deg inside the stops); the
+# motor is disabled 1 deg past them. Leave out when not measured (J4, J6).
+[hardware.J3]
+motor_id = 0x01
+feedback_id = 0x11
+model = "4340P"
+motor_per_joint = 0.7916666667   # belt: joint = motor x 24/19
+# zero_motor_deg = -123.0         # before the belt tensioner (2026-11-14): re-measure
+# direction = 1
+motor_min_deg = -208.7
+motor_max_deg = -39.0
+
+[hardware.J4]
+motor_id = 0x02
+feedback_id = 0x12
+model = "4310"
+motor_per_joint = 1.0
+
+[hardware.J5]
+motor_id = 0x03
+feedback_id = 0x13
+model = "4310"
+motor_per_joint = 1.0
+motor_min_deg = -30.86
+motor_max_deg = 158.44
+
+[hardware.J6]
+motor_id = 0x04
+feedback_id = 0x14
+model = "4310"
+motor_per_joint = 1.0
 
 [waypoints]
 # Predefined scan poses per object size (joint angles, deg), made by the teammate's

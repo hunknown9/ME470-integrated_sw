@@ -66,13 +66,7 @@ order and dwell, named poses. See the comments there for where each number came 
 
 ## Next: the real arm
 
-A `RealArm(ArmBackend)` needs:
-1. J1/J2: a Teensy command that moves both to given angles over a given time (sketch
-   v19), instead of the waypoints stored in v18.
-2. J3..J6: the Damiao motors on one CAN chain with distinct IDs (e.g. 0x01..0x04),
-   each driven with the safe-enable rules of `scanner/robot/servo.py`.
-3. Each joint's zero and positive direction measured on the arm and matched to this model.
-4. `move_to` sends one synchronised move (same `plan_move` timing) to both sides.
+`RealArm(ArmBackend)` (2026-12-04) drives the real arm the same way: see `docs/robot_control.md`.
 
 ## Where to put the object (`tools/placement_study.py`)
 

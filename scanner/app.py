@@ -6,9 +6,9 @@
     python -m scanner.app capture         save one triggered frame and exit
     python -m scanner.app sim             arm simulator (config/robot.toml), no hardware
 
-The live preview also has a "Robot scan" box: it connects to the Teensy over
-USB and runs the scan sequence stored in the Teensy sketch (Start Scan, E-Stop),
-and Finish shows the fused point cloud.
+The operator window has a Robot box: it connects to the Teensy (J1/J2, sketch v19)
+and the Damiao CAN board (J3..J6) and runs the scan views ticked in Scan views
+(Run scan, Pause, Home, E-Stop); Finish shows the fused point cloud.
 """
 
 from __future__ import annotations
@@ -41,9 +41,9 @@ def build_parser() -> argparse.ArgumentParser:
     preview.add_argument("--fused-cloud", type=Path, default=DEFAULT_FUSED_CLOUD,
                          help="point cloud shown by Finish (default: demo/fused_cloud.ply)")
     preview.add_argument("--robot-port",
-                         help="serial port of the Teensy, preselected in the Robot scan box")
-    preview.add_argument("--servo-port",
-                         help="serial port of the Damiao USB-to-CAN board (J3), preselected")
+                         help="serial port of the Teensy, preselected in the Robot box")
+    preview.add_argument("--can-port", "--servo-port", dest="can_port",
+                         help="serial port of the Damiao USB-to-CAN board (J3..J6), preselected")
     preview.add_argument("--duration", type=float, metavar="SECONDS",
                          help="close the window automatically after this long")
     preview.add_argument("--screenshot", type=Path, metavar="PNG",
@@ -112,7 +112,7 @@ def command_preview(args) -> int:
 
     return run_preview(build_camera(args), args.out, screenshot=args.screenshot,
                        duration_s=args.duration, fused_cloud=args.fused_cloud,
-                       robot_port=args.robot_port, servo_port=args.servo_port)
+                       robot_port=args.robot_port, can_port=args.can_port)
 
 
 def command_sim(args) -> int:

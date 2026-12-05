@@ -1,9 +1,9 @@
 # CLAUDE.md — ME470 integrated software
 
 Operator app for the ME 470 robotic 3D scanner: live Helios2+ camera preview
-(from the team's `helios2-camera_integration`), a **Robot scan** box that drives
-the arm's Teensy over USB serial (Start Scan / Home / Finish / E-STOP), and a
-viewer for the fused point cloud. See README.md for use, SETUP.md for install.
+(from the team's `helios2-camera_integration`), scan planning (object size ->
+predefined views), a **Robot** box that drives the arm (Teensy J1/J2 + Damiao CAN
+J3..J6: Run scan / Pause / Home / E-STOP), and a viewer for the fused point cloud. See README.md for use, SETUP.md for install.
 
 ## Setting up on a new computer
 Follow SETUP.md in order: Python 3.12 venv in `.venv`, `pip install -r
@@ -13,26 +13,27 @@ downloaded files; they exist for Windows and Linux only (use `--simulate` on mac
 Explain steps to the user in plain words; they are not a software person.
 
 ## Safety (always)
-- **Never run anything that moves the arm.** Do not click Start Scan or Home,
-  do not send `start_scan`, `home`, `1`, `q`, `2`, `w`, `a`, `z`, `s`, `x`, `wp*`
+- **Never run anything that moves the arm.** Do not click Run scan or Home,
+  do not send `goto`, `start_scan`, `home`, `1`, `q`, `2`, `w`, `a`, `z`, `s`, `x`, `wp*`
   or any other motion command to the Teensy, and do not script the GUI to do so.
   Only the user moves the robot. Read-only checks (listing ports, `pos`, tests
-  with the fake Teensy in `tests/fake_teensy.py` and fake motor in
-  `tests/fake_damiao.py`) are fine. Never enable the J3 servo (`ServoLink.prepare`,
-  motorbridge `enable`) and never tick J3 against real hardware in tests.
-- J3 enable rule: always the mode switch MIT -> POS_VEL first, then hold the
-  read position, then enable and watch 1 s for a jump (`scanner/robot/servo.py`).
+  with the fake Teensy in `tests/fake_teensy.py` and fake motors in
+  `tests/fake_damiao.py`) are fine. Never enable a CAN motor (`DamiaoChain.prepare`,
+  `RealArm.prepare`, motorbridge `enable`) against real hardware.
+- CAN enable rule, every motor: mode switch MIT -> POS_VEL first, then hold the
+  read position, then enable and watch 1 s for a jump (`scanner/robot/damiao_chain.py`).
 - E-STOP is a software stop over USB; the drivers' power switch is the real one.
 
 ## Code map
 - `scanner/robot/teensy.py`: serial link (`TeensyLink`), port listing, parser for
-  the lines the sketch prints. Must match `stepper_bench_test.ino` v18 output.
-- `scanner/robot/servo.py`: J3 Damiao servo link (safe enable, limits -199 / -38.1
-  motor deg, zero about -123). Same rules as ME470-control `motor_tests/damiao/common.py`.
-- `scanner/ui/robot_panel.py`: the Robot scan box and its state machine; times
-  J3's first and last leg from the Teensy's printed move plan.
-- `docs/j3_behaviour.md`: when J3 moves and when it is disabled (user's decisions,
-  2026-11-17, may change). Update it with any change to that behaviour.
+  the lines the sketch prints. Must match `stepper_bench_test.ino` v19 output (`goto`).
+- Real arm (2026-12-04, `docs/robot_control.md`): `scanner/robot/hardware.py` ([hardware]:
+  Teensy timing, CAN joint zero/direction/limits), `damiao_chain.py` (J3..J6 on one CAN
+  chain, safe enable for every motor), `real_arm.py` (`RealArm(ArmBackend)`: J1/J2 `goto`
+  + CAN targets timed to arrive together; `ScanRunner` drives it like `SimArm`).
+  `scanner/ui/robot_panel.py`: Robot box (Connect, Run scan of the ticked views, Pause,
+  Home, Release, Finish, E-STOP). CAN joint zero/direction NOT measured yet: the app
+  refuses to enable until `[hardware.Jn] zero_motor_deg` and `direction` are set.
 - `config/robot.toml`: every arm parameter (DH, limits, speeds, camera, scene, poses).
 - `scanner/arm/`: model loading, FK/IK (closed form, checked against MATLAB CRS_FK via
   `tools/gen_fk_reference.m`), synchronised trajectories, safety checks, `ArmBackend`
@@ -49,8 +50,8 @@ Explain steps to the user in plain words; they are not a software person.
   (always visible), tabs Control (Object, Scan views, Robot box) and Camera settings
   (Display section collapsed at the bottom). `scanner/ui/scan_plan.py`: object size
   (cube edge or X/Y/Z, in or mm) -> size range -> the range's views from the waypoint
-  file, tick on/off, click to show, simulated Preview / Pause / Stop. Simulation only:
-  the Robot box still runs the sequence stored on the Teensy.
+  file, tick on/off (views with a problem are locked off), click to show, simulated
+  Preview / Pause / Home / Stop; the Robot box runs the ticked views on the real arm.
 - `scanner/arm/waypoints.py` + `config/scan_waypoints.csv`: teammate's predefined poses
   (copy of ME470 `Poses.csv`, 1-11 in by 0.5, 8 views each). That file (commit 5bf19cf)
   has one row per JOINT (columns = poses) despite its header; the loader reads both.

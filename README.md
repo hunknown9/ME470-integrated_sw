@@ -1,8 +1,9 @@
 # ME470 integrated software: 3D scanning robot
 
 Operator software for the ME 470 robotic 3D scanner. It started as a copy of the
-team's `helios2-camera_integration` (commit 89d0ded) and adds the **Robot scan**
-box (Start Scan / Home / Finish / E-Stop) and the fused-cloud viewer.
+team's `helios2-camera_integration` (commit 89d0ded) and adds scan planning (object
+size -> predefined views), arm control (Robot box: Run scan / Pause / Home / E-Stop) and
+the fused-cloud viewer.
 
 Software for the ME 470 robotic 3D scanner: a LUCID Helios2+ Narrow
 time-of-flight camera on a 6-axis arm, scanning an object from several
@@ -13,8 +14,8 @@ viewpoints and merging the views into one point cloud.
 | Area | State |
 |---|---|
 | `scanner/camera` | Implemented: discovery, configuration, free-running and software-triggered acquisition, decoding to metric XYZ, saving to `.npz` + `.json` + `.ply` |
-| `scanner/ui` | Implemented: live preview (intensity, depth map, 3D cloud) with capture |
-| `scanner/robot` | Teensy serial link for the scan sequence (`teensy.py`); FK and pose readback not yet |
+| `scanner/ui` | Implemented: operator window (Camera / Scan plan tabs, Control / Camera settings) |
+| `scanner/robot` | Real arm: Teensy J1/J2 (`goto`, sketch v19) + Damiao CAN J3..J6; tested with fakes only, CAN joints not calibrated yet |
 | `scanner/calibration` | Placeholder |
 | `scanner/processing` | Placeholder |
 
@@ -62,40 +63,19 @@ Options: `--serial <number>` picks a camera when several are connected, and
 Only one program can control the camera at a time: **disconnect ArenaView from
 the camera before starting this application.**
 
-## Demo: robot scan
+## Robot control
 
-The **Robot scan** box sits between the Camera box and the settings tabs.
+See [docs/robot_control.md](docs/robot_control.md): hardware path, how a move is timed,
+the buttons, the safe-enable rules, the calibration still needed (zero and direction of
+J3..J6) and a suggested first test. Short version:
 
-1. Upload the stepper sketch **v18 or later** (`firmware/stepper_bench_test` in
-   the ME470-control repo) with the arm at its home pose; the Teensy calls the
-   pose at start-up 0, 0. **Close the Arduino Serial Monitor**: only one program
-   can open the port.
-2. Put the fused cloud at `demo/fused_cloud.ply` (or pass `--fused-cloud PATH`).
-3. Start the app (`--simulate` if no camera is attached), pick the Teensy port
-   (marked "(Teensy)"), press **Connect**. The box shows J1/J2 as the Teensy counts them.
-4. **Start Scan** sends `start_scan`: wp6 -> wp3 -> wp1 -> home, with a wait at
-   each waypoint (the order and wait time are set in the sketch: `kScanOrder`,
-   `kScanDwellMs`). The box counts the wait down: time to aim the camera.
-5. **E-STOP** (or the Esc key, anywhere in the app) sends `stop`: the arm stops
-   at once, as when a key is sent in the Serial Monitor. **Home** then takes J1
-   and J2 back to 0, 0 (E-STOP works during that move too), or Start Scan runs
-   the whole sequence again from where the arm is. Closing the window, or Disconnect
-   during a scan, also sends `stop`.
-6. **J3 (optional).** Tick **J3** and pick the Damiao CAN board's port *before*
-   Connect. Put the forearm straight up (zero, about -123 motor deg; the box
-   shows "at zero"). Start Scan then enables J3 safely (mode switch MIT ->
-   POS_VEL, hold, 1 s jump watch) before the Teensy starts; on the first leg J3
-   goes to its high-angle limit (-38.1 motor deg, 5 deg inside the stop) starting and arriving with
-   J1/J2 (the app times J3 from the move plan the Teensy prints), holds there,
-   and comes back with J1/J2 on the last leg. J3 is **disabled** (goes limp) at
-   the end of the scan, on E-STOP and on any J3 error, which also stops J1/J2.
-   Support the forearm. Home moves J1/J2 only. These choices and how to change
-   them: [docs/j3_behaviour.md](docs/j3_behaviour.md).
-7. **Finish** opens the fused point cloud in its own 3D window. If the file is
-   missing it asks for one.
+1. Upload stepper sketch **v19** (ME470-control) with J1/J2 at the zero pose. Close the
+   Arduino Serial Monitor.
+2. Start the app, set the object size, tick the views (Scan plan tab shows them).
+3. Robot box: pick the Teensy and CAN ports, **Connect**, put the arm at the zero pose,
+   **Run scan**. **E-STOP** / Esc stops J1/J2 and disables J3..J6 (support the arm).
 
-E-STOP is a software stop over USB. If the cable or the program fails, the
-Teensy finishes its current command: keep a hand on the drivers' power switch.
+E-STOP is a software stop over USB: keep a hand on the power switch.
 
 ```powershell
 .venv\Scripts\python -m scanner.app --simulate --fused-cloud demo\fused_cloud.ply

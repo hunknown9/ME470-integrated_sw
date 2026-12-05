@@ -17,6 +17,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from ..camera import Camera, CameraInfo, CapturePaths, ControlSpec, Frame, add_capture_file
 from ..camera.config import SETTING_GROUPS
 from ..arm import load_model
+from ..robot.hardware import load_hardware
 from ..robot.teensy import Opener, open_serial
 from .acquisition import AcquisitionThread
 from .fused_view import show_fused_cloud
@@ -153,12 +154,13 @@ def clip_mask(frame: Frame, z_min_m: float, z_max_m: float) -> np.ndarray:
 class MainWindow(QtWidgets.QMainWindow):
     def __init__(self, camera: Camera, capture_dir: Path, fused_cloud: Path | None = None,
                  robot_port: str | None = None, serial_opener: Opener = open_serial,
-                 servo_port: str | None = None, servo_opener=None, servo_modes=None,
-                 arm_config: Path | None = None):
+                 can_port: str | None = None, chain_opener=None, chain_modes=None,
+                 arm_config: Path | None = None, hardware=None):
         super().__init__()
         self.setWindowTitle("ME470 3D scanner")
         self.resize(1560, 900)
         self._arm_config = arm_config
+        self._hardware = hardware          # tests pass a calibrated one; default: from the config
 
         self._frame: Frame | None = None
         self._depth_range: tuple[float, float] | None = None
@@ -172,9 +174,11 @@ class MainWindow(QtWidgets.QMainWindow):
         self.fused_window = None
         self._robot_port = robot_port
         self._serial_opener = serial_opener
-        self._servo_args = {"servo_port": servo_port, "servo_modes": servo_modes}
-        if servo_opener is not None:
-            self._servo_args["servo_opener"] = servo_opener
+        self._can_args = {"can_port": can_port}
+        if chain_opener is not None:
+            self._can_args["chain_opener"] = chain_opener
+        if chain_modes is not None:
+            self._can_args["chain_modes"] = chain_modes
 
         self._forwarding_wheel = False
         self._build_ui(camera)
@@ -213,7 +217,7 @@ class MainWindow(QtWidgets.QMainWindow):
         splitter = QtWidgets.QSplitter(QtCore.Qt.Orientation.Horizontal)
         splitter.addWidget(self._main_tabs)
         splitter.addWidget(self._build_side_panel(camera))
-        splitter.setSizes([1130, 430])
+        splitter.setSizes([1080, 480])
         splitter.setStretchFactor(0, 1)
         splitter.setCollapsible(1, False)
 
@@ -295,8 +299,9 @@ class MainWindow(QtWidgets.QMainWindow):
         layout = QtWidgets.QVBoxLayout(panel)
         layout.setContentsMargins(6, 6, 6, 6)
 
-        self._robot_panel = RobotPanel(self._robot_port, self._serial_opener, **self._servo_args)
-        self._robot_panel.setTitle("Robot (runs the sequence stored on the Teensy)")
+        self._robot_panel = RobotPanel(load_model(self._arm_config), self._hardware or load_hardware(self._arm_config),
+                                       self.scan_plan, teensy_port=self._robot_port,
+                                       teensy_opener=self._serial_opener, **self._can_args)
         self._robot_panel.finish_requested.connect(self.show_fused_cloud)
         self._robot_panel.state_changed.connect(lambda _: self._update_robot_chip())
         estop = QtGui.QShortcut(QtGui.QKeySequence(QtCore.Qt.Key.Key_Escape), self)
@@ -321,7 +326,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._side_tabs.addTab(self._scrolling(self._build_control_tab()), "Control")
         self._side_tabs.addTab(self._scrolling(self._build_camera_tab(camera)), "Camera settings")
         layout.addWidget(self._side_tabs, 1)
-        panel.setMinimumWidth(380)
+        panel.setMinimumWidth(460)
         return panel
 
     def _build_control_tab(self) -> QtWidgets.QWidget:
@@ -391,7 +396,8 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _update_robot_chip(self) -> None:
         state = self._robot_panel.state
-        kind = {"disconnected": "off", "idle": "ok", "stopped": "bad"}.get(state, "busy")
+        kind = {"disconnected": "off", "connected": "ok", "ready": "ok",
+                "stopped": "bad"}.get(state, "busy")
         self._set_chip(self._robot_chip, "Robot", state.replace("disconnected", "not connected"),
                        kind)
 

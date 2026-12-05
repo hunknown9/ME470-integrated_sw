@@ -1,34 +1,31 @@
-"""Side-panel box that runs the scan on the arm: Start Scan, Home, Finish, E-Stop.
+"""Robot box of the Control tab: connects to the real arm and runs the ticked scan views.
 
-J1 and J2 are steppers driven by the Teensy, which stores the scan sequence. J3
-(optional, "J3 servo" ticked) is the Damiao servo on the CAN board, driven from
-here: on the first leg of the scan it goes from the zero pose to its high-angle
-limit, starting and arriving together with J1/J2; on the last leg (back home) it
-returns to where it started; in between it holds. It is disabled at the end of
-the scan, on E-STOP, on any servo error and on disconnect.
+J1/J2 go through the Teensy (sketch v19), J3..J6 through the Damiao CAN chain
+(``scanner.robot.real_arm.RealArm``). Run scan visits the views ticked in Scan views,
+in order, waiting ``[scan] dwell_s`` at each, then goes home (all joints 0). Before the
+first move the J3..J6 motors are enabled with the safe-enable rules, which need the arm
+at the zero pose.
+
+States: ``disconnected``, ``connecting``, ``connected`` (motors not enabled),
+``enabling``, ``ready`` (enabled, holding), ``scanning``, ``paused``, ``homing`` and
+``stopped`` (after E-STOP or an error; motors disabled or holding).
 """
 
 from __future__ import annotations
 
-import math
-import time
-
+import numpy as np
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from ..robot.servo import (HOLD_VLIM_RAD_S, J3_POS_MAX_DEG, J3_ZERO_DEG, ServoLink, ServoState,
-                           clamp_vlim, open_damiao)
-from ..robot.teensy import (CMD_HOME, CMD_POSITION, CMD_START_SCAN, CMD_STOP, DIR_SETUP_S, Opener,
-                            TeensyEvent, TeensyLink, list_ports, move_duration_s, open_serial)
+from ..arm import ScanRunner
+from ..arm.backend import MoveRefused
+from ..arm.model import ArmModel
+from ..robot.damiao_chain import _modes, open_damiao_chain
+from ..robot.hardware import Hardware
+from ..robot.real_arm import RealArm
+from ..robot.teensy import Opener, list_ports, open_serial
 
-# If the Teensy has not announced the scan this long after start_scan was sent,
-# it is probably running a sketch older than v18.
-SCAN_START_TIMEOUT_MS = 2000
-COUNTDOWN_INTERVAL_MS = 200
-LOG_LINES = 200
-# States in which the arm may be moving (or about to): E-Stop matters, other commands wait.
-MOVING_STATES = ("starting", "scanning", "homing")
-
-START_STYLE = "QPushButton:enabled { background: #2e7d32; color: white; font-weight: bold; }"
+LOG_LINES = 300
+RUN_STYLE = "QPushButton:enabled { background: #2e7d32; color: white; font-weight: bold; }"
 HOME_STYLE = "QPushButton:enabled { background: #6d5a1f; color: white; font-weight: bold; }"
 FINISH_STYLE = "QPushButton:enabled { background: #1f5f9e; color: white; font-weight: bold; }"
 ESTOP_STYLE = ("QPushButton { background: #c62828; color: white; font-weight: bold; font-size: 16px;"
@@ -36,161 +33,156 @@ ESTOP_STYLE = ("QPushButton { background: #c62828; color: white; font-weight: bo
                "QPushButton:disabled { background: #5a2a2a; color: #b0a0a0; border-color: #6a3a3a; }"
                "QPushButton:pressed { background: #8e0000; }")
 STATUS_COLOURS = {"idle": "#e6e6e6", "busy": "#ffd54f", "done": "#81c784", "alarm": "#ff6e6e"}
+MOVING_STATES = ("enabling", "scanning", "paused", "homing")
 
 
 class RobotPanel(QtWidgets.QGroupBox):
-    """Connects to the Teensy (and optionally the J3 servo) and drives the scan.
-
-    States: ``disconnected``, ``idle``, ``starting`` (J3 enabling, or start_scan /
-    home sent with no reply yet), ``scanning``, ``homing`` and ``stopped``. E-Stop
-    is live in every connected state.
-    """
-
     finish_requested = QtCore.Signal()
     state_changed = QtCore.Signal(str)
 
-    def __init__(self, port: str | None = None, opener: Opener = open_serial,
-                 servo_port: str | None = None, servo_opener=open_damiao, servo_modes=None,
-                 parent=None):
-        super().__init__("Robot scan", parent)
-        self._opener = opener
-        self._servo_opener = servo_opener
-        self._servo_modes = servo_modes
-        self._link: TeensyLink | None = None
-        self._servo: ServoLink | None = None
-        self.servo_state: ServoState | None = None
+    def __init__(self, model: ArmModel, hardware: Hardware, scan_plan=None,
+                 teensy_port: str | None = None, can_port: str | None = None,
+                 teensy_opener: Opener = open_serial, chain_opener=open_damiao_chain,
+                 chain_modes=_modes, parent=None):
+        super().__init__("Robot", parent)
+        self.model = model
+        self.hw = hardware
+        self.scan_plan = scan_plan
+        self._openers = (teensy_opener, chain_opener, chain_modes)
+        self.arm = RealArm(model, hardware, self)
+        self.arm.connection_changed.connect(self._on_connection)
+        self.arm.ready_changed.connect(self._on_ready)
+        self.arm.status.connect(self._append)
+        self.arm.failed.connect(self._on_failed)
+        self.arm.readings_changed.connect(lambda _: self._show_joints())
+        self.arm.joints_changed.connect(lambda _: self._show_joints())
+        self.arm.move_finished.connect(self._on_move_finished)
+        self.runner: ScanRunner | None = None
         self.state = "disconnected"
-        self._status_kind = "idle"
-        self._wait_until = 0.0
-        self._wait_name = ""
-        self._starting = ""  # "scan" or "home" while state is "starting"
-        # scan leg bookkeeping for J3
-        self._leg = (0, 0)              # (index, stops) of the current scan leg
-        self._leg_pulses: dict[str, int] = {}
-        self._leg_commanded = False
-        self._j3_start = 0.0            # rad, where J3 was enabled
-        self._j3_disable_at_start = False
-        self._j3_at_start = True
+        self._after_ready = None          # what to do once the motors are enabled
         self._build()
-        self.refresh_ports(prefer=port, servo_prefer=servo_port)
-        self._apply_state()
+        self.refresh_ports(teensy_port, can_port)
+        self._set_state("disconnected", "Not connected")
 
-    # construction ----------------------------------------------------------------
+    # construction --------------------------------------------------------------------
 
     def _build(self) -> None:
         layout = QtWidgets.QVBoxLayout(self)
-
-        port_row = QtWidgets.QHBoxLayout()
-        self._port_combo = self._make_port_combo(
-            "Serial port of the Teensy. Close the Arduino Serial Monitor\n"
-            "first: only one program can use the port.")
+        grid = QtWidgets.QGridLayout()
+        self._teensy_combo = self._port_combo("Serial port of the Teensy (J1, J2). Close the Arduino "
+                                              "Serial Monitor first.")
+        self._can_combo = self._port_combo("Serial port of the Damiao USB-to-CAN board (J3..J6).")
         self._refresh_button = QtWidgets.QToolButton()
         self._refresh_button.setText("⟳")
         self._refresh_button.setToolTip("Look for serial ports again")
         self._refresh_button.clicked.connect(lambda: self.refresh_ports())
         self._connect_button = QtWidgets.QPushButton("Connect")
         self._connect_button.clicked.connect(self._toggle_connection)
-        port_row.addWidget(QtWidgets.QLabel("J1/J2"))
-        port_row.addWidget(self._port_combo, 1)
-        port_row.addWidget(self._refresh_button)
-        port_row.addWidget(self._connect_button)
-        layout.addLayout(port_row)
-
-        servo_row = QtWidgets.QHBoxLayout()
-        self._servo_box = QtWidgets.QCheckBox("J3")
-        self._servo_box.setToolTip(
-            "Move the J3 servo in the scan: zero pose -> high-angle limit "
-            f"({J3_POS_MAX_DEG:g} motor deg) with J1/J2 on the first leg, back on the last leg.\n"
-            f"Put the forearm straight up (zero, about {J3_ZERO_DEG:g} motor deg) before Start Scan.\n"
-            "J3 is disabled at the end of the scan and on E-STOP: support the forearm.")
-        self._servo_combo = self._make_port_combo("Serial port of the Damiao USB-to-CAN board.")
-        servo_row.addWidget(self._servo_box)
-        servo_row.addWidget(self._servo_combo, 1)
-        layout.addLayout(servo_row)
+        grid.addWidget(QtWidgets.QLabel("J1/J2"), 0, 0)
+        grid.addWidget(self._teensy_combo, 0, 1)
+        grid.addWidget(self._refresh_button, 0, 2)
+        grid.addWidget(QtWidgets.QLabel("J3–J6"), 1, 0)
+        grid.addWidget(self._can_combo, 1, 1)
+        grid.addWidget(self._connect_button, 1, 2)
+        grid.setColumnStretch(1, 1)
+        layout.addLayout(grid)
 
         self._status_label = QtWidgets.QLabel()
         self._status_label.setWordWrap(True)
         font = self._status_label.font()
-        font.setPointSizeF(font.pointSizeF() * 1.15)
         font.setBold(True)
+        font.setPointSizeF(font.pointSizeF() * 1.1)
         self._status_label.setFont(font)
-        self._position_label = QtWidgets.QLabel("J1 --   J2 --")
-        self._servo_label = QtWidgets.QLabel("J3 not used")
         layout.addWidget(self._status_label)
-        layout.addWidget(self._position_label)
-        layout.addWidget(self._servo_label)
+        self._joints_label = QtWidgets.QLabel()
+        self._joints_label.setFont(QtGui.QFontDatabase.systemFont(
+            QtGui.QFontDatabase.SystemFont.FixedFont))
+        self._joints_label.setToolTip("Joint angles (deg). A joint whose [hardware] zero and direction "
+                                      "are not set shows its raw motor encoder angle instead:\n"
+                                      "read it with the arm at the zero pose to calibrate it.")
+        layout.addWidget(self._joints_label)
 
-        buttons = QtWidgets.QHBoxLayout()
-        self._start_button = QtWidgets.QPushButton("Start Scan")
-        self._start_button.setStyleSheet(START_STYLE)
-        self._start_button.setToolTip("Runs the scan sequence stored on the Teensy\n"
-                                      "(v18: wp6 -> wp3 -> wp1 -> home, waiting at each waypoint),\n"
-                                      "with J3 if ticked.")
-        self._start_button.clicked.connect(self.start_scan)
+        row = QtWidgets.QHBoxLayout()
+        self._run_button = QtWidgets.QPushButton("▶  Run scan")
+        self._run_button.setStyleSheet(RUN_STYLE)
+        self._run_button.setToolTip("Moves the robot through the views ticked in Scan views, in order,\n"
+                                    "waiting at each, then home. The first time, J3..J6 are enabled:\n"
+                                    "the arm must be at the zero pose (straight up).")
+        self._run_button.clicked.connect(self.run_scan)
+        self._pause_button = QtWidgets.QPushButton("Pause")
+        self._pause_button.setToolTip("Stops at the next view (after its wait); press again to go on")
+        self._pause_button.clicked.connect(self.toggle_pause)
         self._home_button = QtWidgets.QPushButton("Home")
         self._home_button.setStyleSheet(HOME_STYLE)
-        self._home_button.setToolTip("J1 and J2 back to 0, 0: the pose the arm was in when the\n"
-                                     "Teensy started. J3 does not move (it is disabled).\n"
-                                     "E-Stop works during this move too.")
+        self._home_button.setToolTip("All joints to 0 (the zero pose), one synchronised move")
         self._home_button.clicked.connect(self.go_home)
+        for b in (self._run_button, self._pause_button, self._home_button):
+            b.setMinimumHeight(34)
+            b.setMinimumWidth(60)   # the row shrinks with the panel instead of overflowing it
+        row.addWidget(self._run_button, 2)
+        row.addWidget(self._pause_button, 1)
+        row.addWidget(self._home_button, 1)
+        layout.addLayout(row)
+
+        row2 = QtWidgets.QHBoxLayout()
+        self._release_button = QtWidgets.QPushButton("Release motors")
+        self._release_button.setToolTip("Disables J3..J6: they go limp. Support the arm first.\n"
+                                        "J1/J2 steppers keep holding.")
+        self._release_button.clicked.connect(self.release)
         self._finish_button = QtWidgets.QPushButton("Finish")
         self._finish_button.setStyleSheet(FINISH_STYLE)
         self._finish_button.setToolTip("Shows the fused point cloud.")
         self._finish_button.clicked.connect(self.finish_requested)
-        for button in (self._start_button, self._home_button, self._finish_button):
-            button.setMinimumHeight(34)
-            buttons.addWidget(button)
-        layout.addLayout(buttons)
+        for b in (self._release_button, self._finish_button):
+            b.setMinimumWidth(60)
+        row2.addWidget(self._release_button)
+        row2.addWidget(self._finish_button)
+        layout.addLayout(row2)
 
         self._estop_button = QtWidgets.QPushButton("E-STOP  (Esc)")
         self._estop_button.setStyleSheet(ESTOP_STYLE)
         self._estop_button.setMinimumHeight(48)
         self._estop_button.setToolTip(
-            "Stops J1/J2 where they are and disables J3 (it goes limp: support the forearm).\n"
-            "Software stop over USB: if a cable or this program fails, use the power switches.")
+            "Stops J1/J2 where they are and disables J3..J6 (they go limp: support the arm).\n"
+            "Software stop over USB: if a cable or this program fails, use the power switch.")
         self._estop_button.clicked.connect(self.emergency_stop)
         layout.addWidget(self._estop_button)
 
         self._log = QtWidgets.QPlainTextEdit()
         self._log.setReadOnly(True)
         self._log.setMaximumBlockCount(LOG_LINES)
-        self._log.setFixedHeight(90)
+        self._log.setFixedHeight(110)
         self._log.setFont(QtGui.QFontDatabase.systemFont(QtGui.QFontDatabase.SystemFont.FixedFont))
-        self._log.setPlaceholderText("Teensy messages")
+        self._log.setPlaceholderText("Robot messages")
         layout.addWidget(self._log)
-
-        self._countdown = QtCore.QTimer(self)
-        self._countdown.setInterval(COUNTDOWN_INTERVAL_MS)
-        self._countdown.timeout.connect(self._update_countdown)
-        self._start_watchdog = QtCore.QTimer(self)
-        self._start_watchdog.setSingleShot(True)
-        self._start_watchdog.timeout.connect(self._scan_did_not_start)
+        self._show_joints()
 
     @staticmethod
-    def _make_port_combo(tooltip: str) -> QtWidgets.QComboBox:
+    def _port_combo(tooltip: str) -> QtWidgets.QComboBox:
         combo = QtWidgets.QComboBox()
         combo.setEditable(True)
         combo.setToolTip(tooltip)
         combo.setSizePolicy(QtWidgets.QSizePolicy.Policy.Expanding, QtWidgets.QSizePolicy.Policy.Fixed)
         combo.setMinimumContentsLength(8)
+        # long port names must not widen the panel: the combo shrinks, the list shows them whole
+        combo.setSizeAdjustPolicy(
+            QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        combo.view().setMinimumWidth(320)
         return combo
 
-    def refresh_ports(self, prefer: str | None = None, servo_prefer: str | None = None) -> None:
+    def refresh_ports(self, teensy_prefer: str | None = None, can_prefer: str | None = None) -> None:
         ports = list_ports()
-        teensy = [p for p in ports if not p.is_can]
-        can = sorted(ports, key=lambda p: (not p.is_can, p.device))
-        self._fill(self._port_combo, teensy, prefer)
-        self._fill(self._servo_combo, can, servo_prefer, only_marked=True)
-        if servo_prefer:  # never ticked automatically: moving J3 is the user's choice
-            self._servo_box.setChecked(True)
+        self._fill(self._teensy_combo, [p for p in ports if not p.is_can], teensy_prefer)
+        self._fill(self._can_combo, sorted(ports, key=lambda p: (not p.is_can, p.device)), can_prefer,
+                   prefer_can=True)
 
     @staticmethod
-    def _fill(combo: QtWidgets.QComboBox, ports, prefer: str | None, only_marked=False) -> None:
+    def _fill(combo: QtWidgets.QComboBox, ports, prefer: str | None, prefer_can=False) -> None:
         current = prefer or combo.currentData() or combo.currentText()
         combo.clear()
         for port in ports:
             combo.addItem(port.label, port.device)
-        if only_marked and not current:
+        if prefer_can and not current:
             current = next((p.device for p in ports if p.is_can), None)
         if current:
             index = combo.findData(current)
@@ -207,328 +199,222 @@ class RobotPanel(QtWidgets.QGroupBox):
             return combo.itemData(index) or text
         return text
 
-    def selected_port(self) -> str:
-        return self._selected(self._port_combo)
-
-    @property
-    def servo_used(self) -> bool:
-        return self._servo_box.isChecked()
-
-    @property
-    def servo_enabled(self) -> bool:
-        return self._servo is not None and self._servo.enabled
-
-    # connection --------------------------------------------------------------------
-
-    def _toggle_connection(self) -> None:
-        if self._link is None and self._servo is None:
-            self.connect_port(self.selected_port())
-        else:
-            self.disconnect_port()
-
-    def connect_port(self, port: str) -> None:
-        if self._link is not None or not port:
-            return
-        self._append(f"connecting to {port} ...")
-        link = TeensyLink(port, self._opener, self)
-        link.connection_changed.connect(self._on_connection_changed)
-        link.event_received.connect(self._on_event)
-        link.failed.connect(self._on_failed)
-        link.finished.connect(link.deleteLater)
-        self._link = link
-        self._connect_button.setEnabled(False)
-        link.start()
-        if self.servo_used:
-            self._connect_servo(self._selected(self._servo_combo))
-
-    def _connect_servo(self, port: str) -> None:
-        if self._servo is not None or not port:
-            return
-        self._append(f"J3: connecting to the CAN board on {port} ...")
-        kwargs = {} if self._servo_modes is None else {"modes": self._servo_modes}
-        servo = ServoLink(port, self._servo_opener, parent=self, **kwargs)
-        servo.connection_changed.connect(self._on_servo_connection)
-        servo.state_changed.connect(self._on_servo_state)
-        servo.ready.connect(self._on_servo_ready)
-        servo.arrived.connect(self._on_servo_arrived)
-        servo.disabled.connect(self._on_servo_disabled)
-        servo.failed.connect(self._on_servo_failed)
-        servo.finished.connect(servo.deleteLater)
-        self._servo = servo
-        servo.start()
-
-    def disconnect_port(self) -> None:
-        if self._link is None and self._servo is None:
-            return
-        if self.state in MOVING_STATES:
-            self.emergency_stop()  # never leave the arm moving without a way to stop it
-        if self._servo is not None:
-            self._servo.shutdown()
-        if self._link is not None:
-            self._link.shutdown()
-
-    def shutdown(self, timeout_ms: int = 2000) -> None:
-        """Stop any scan, disable J3 and close the ports; for closing the window."""
-        link, servo = self._link, self._servo
-        self.disconnect_port()
-        for thread in (servo, link):
-            if thread is not None:
-                thread.wait(timeout_ms)
-
-    def _on_connection_changed(self, connected: bool) -> None:
-        if connected:
-            self._set_state("idle", "Connected. Ready to scan.")
-            self._append(f"connected to {self._link.port}")
-            self._link.send(CMD_POSITION)
-        else:
-            was_moving = self.state in MOVING_STATES
-            self._link = None
-            self._stop_timers()
-            if self._servo is not None:
-                self._servo.shutdown()  # J3 never runs without the Teensy side
-            if was_moving:
-                self._set_state("disconnected", "Connection lost while scanning: the arm may still "
-                                "be moving. Use the power switch if needed.", kind="alarm")
-            else:
-                self._set_state("disconnected", "Not connected")
-            self._append("disconnected")
-        self._connect_button.setEnabled(True)
-
-    def _on_failed(self, message: str) -> None:
-        self._append(f"ERROR: {message}")
-        window = self.window()
-        if isinstance(window, QtWidgets.QMainWindow):
-            window.statusBar().showMessage(message, 8000)
-
-    # scan commands -------------------------------------------------------------------
-
-    def start_scan(self) -> None:
-        if self.state not in ("idle", "stopped") or self._link is None:
-            return
-        self._starting = "scan"
-        self._leg = (0, 0)
-        self._leg_commanded = False
-        self._j3_disable_at_start = False
-        if not self.servo_used:
-            self._send_start_scan()
-            return
-        if self._servo is None:
-            self._set_state(self.state, "J3 is ticked but its CAN board is not connected. Untick J3 "
-                            "or Disconnect and Connect again.", kind="alarm")
-            return
-        if self.servo_state is None or not self.servo_state.near_zero:
-            where = "no reading" if self.servo_state is None else f"{self.servo_state.pos_deg:.1f} deg"
-            self._set_state(self.state, f"J3 is not at the zero pose ({where}; expected about "
-                            f"{J3_ZERO_DEG:g}). Put the forearm straight up.", kind="alarm")
-            return
-        self._set_state("starting", "Enabling J3 (hold still) ...", kind="busy")
-        self._servo.prepare()
-
-    def _send_start_scan(self) -> None:
-        if self._link is not None and self._link.send(CMD_START_SCAN):
-            self._set_state("starting", "Starting the scan ...", kind="busy")
-            self._start_watchdog.start(SCAN_START_TIMEOUT_MS)
-        else:
-            self._disable_servo("start_scan not sent")
-            self._set_state("idle", "Could not send start_scan to the Teensy.", kind="alarm")
-
-    def go_home(self) -> None:
-        if self.state not in ("idle", "stopped") or self._link is None:
-            return
-        if self._link.send(CMD_HOME):
-            self._starting = "home"
-            self._set_state("starting", "Going home ...", kind="busy")
-            self._start_watchdog.start(SCAN_START_TIMEOUT_MS)
-
-    def emergency_stop(self) -> None:
-        if self._link is None:
-            return
-        sent = self._link.send(CMD_STOP)
-        self._disable_servo("E-STOP")
-        self._stop_timers()
-        if not sent:
-            self._set_state(self.state, "E-STOP could not be sent! Use the power switch.",
-                            kind="alarm")
-        elif self.state in MOVING_STATES:
-            self._set_state("stopped", "E-STOP sent: arm stopped, J3 disabled. Home takes J1/J2 "
-                            "back to 0, 0; Start Scan runs the whole sequence again.", kind="alarm")
-        self._append("E-STOP")
-
-    def _disable_servo(self, why: str) -> None:
-        if self._servo is not None:
-            self._servo.disable(why)
-
-    def _scan_did_not_start(self) -> None:
-        if self.state != "starting":
-            return
-        self._disable_servo("scan did not start")
-        if self._starting == "scan":
-            self._set_state("idle", "The Teensy did not start the scan. Is the v18 sketch "
-                            "(with start_scan) uploaded?", kind="alarm")
-        else:
-            self._set_state("idle", "The Teensy did not answer the home command.", kind="alarm")
-
-    # J3 servo events ------------------------------------------------------------------
-
-    def _on_servo_connection(self, connected: bool) -> None:
-        if connected:
-            self._append(f"J3: CAN board connected ({self._servo.port})")
-        else:
-            self._servo = None
-            self.servo_state = None
-            self._servo_label.setText("J3 not connected")
-            self._append("J3: disconnected")
-        self._apply_state()
-
-    def _on_servo_state(self, state: ServoState) -> None:
-        self.servo_state = state
-        if state.enabled or state.fault:
-            detail = state.status
-        else:
-            detail = f"{state.status}, {'at zero' if state.near_zero else 'NOT at zero'}"
-        self._servo_label.setText(f"J3 {state.pos_deg:+.1f}° motor  ({detail})")
-
-    def _on_servo_ready(self, start: float) -> None:
-        if self.state != "starting" or self._starting != "scan":
-            self._disable_servo("scan no longer starting")  # E-STOP pressed meanwhile
-            return
-        self._j3_start = start
-        self._j3_at_start = True
-        self._append(f"J3: enabled, holding {math.degrees(start):.2f} deg")
-        self._send_start_scan()
-
-    def _command_j3_for_leg(self, duration_s: float) -> None:
-        """Start J3's part of the current leg so it arrives with J1/J2 after ``duration_s``."""
-        index, stops = self._leg
-        if not self.servo_enabled or self._leg_commanded or index == 0:
-            return
-        if index == 1:
-            target = math.radians(J3_POS_MAX_DEG)
-        elif index == stops:
-            target = self._j3_start
-        else:
-            return  # middle legs: J3 holds at the limit
-        self._leg_commanded = True
-        here = math.radians(self.servo_state.pos_deg) if self.servo_state else self._j3_start
-        vlim = clamp_vlim(abs(target - here) / duration_s) if duration_s > 0 else HOLD_VLIM_RAD_S
-        self._j3_at_start = False
-        self._append(f"J3: -> {math.degrees(target):.1f} deg at {vlim:.3f} rad/s "
-                     f"({duration_s:.1f} s, with J1/J2)")
-        servo = self._servo
-        QtCore.QTimer.singleShot(int(DIR_SETUP_S * 1000), lambda: servo.move_to(target, vlim))
-
-    def _on_servo_arrived(self, target: float) -> None:
-        self._append(f"J3: arrived at {math.degrees(target):.2f} deg")
-        if abs(target - self._j3_start) < 1e-6:
-            self._j3_at_start = True
-            if self._j3_disable_at_start:
-                self._disable_servo("scan finished")
-
-    def _on_servo_disabled(self, why: str) -> None:
-        self._append(f"J3: DISABLED ({why})")
-
-    def _on_servo_failed(self, message: str) -> None:
-        self._append(f"J3 ERROR: {message}")
-        if self.state in MOVING_STATES and self._link is not None:
-            self._link.send(CMD_STOP)
-            self._stop_timers()
-            self._set_state("stopped", f"J3 problem, scan stopped: {message}", kind="alarm")
-        else:
-            self._set_state(self.state, f"J3: {message}", kind="alarm")
-
-    # Teensy events --------------------------------------------------------------------
-
-    def _on_event(self, event: TeensyEvent) -> None:
-        self._append(event.line)
-        kind = event.kind
-        if kind == "position":
-            self._position_label.setText(f"J1 {event.j1:+.2f}°   J2 {event.j2:+.2f}°")
-        elif kind == "scan_started":
-            self._start_watchdog.stop()
-            self._set_state("scanning", f"Scanning: {event.stops} stops", kind="busy")
-        elif kind == "home_started" and self.state == "starting" and self._starting == "home":
-            self._start_watchdog.stop()
-            self._set_state("homing", "Going home (0, 0) ...", kind="busy")
-        elif kind == "move_done" and (self.state == "homing" or (
-                self.state == "starting" and self._starting == "home")):
-            self._stop_timers()
-            self._set_state("idle", "At home.", kind="done")
-        elif kind == "moving" and self.state in MOVING_STATES:
-            self._start_watchdog.stop()
-            self._countdown.stop()
-            self._leg = (event.index, event.stops)
-            self._leg_pulses = {}
-            self._leg_commanded = False
-            self._set_state("scanning", f"Moving to {event.name}  ({event.index}/{event.stops})",
-                            kind="busy")
-        elif kind == "axis_plan" and self.state == "scanning":
-            self._leg_pulses[event.name] = event.pulses
-        elif kind == "lead_axis" and self.state == "scanning":
-            lead = abs(self._leg_pulses.get(event.name, 0))
-            self._command_j3_for_leg(move_duration_s(lead, event.rate))
-        elif kind == "move_done" and self.state == "scanning":
-            self._command_j3_for_leg(0.0)  # J1/J2 were already there: J3 goes at its own pace
-        elif kind == "waiting" and self.state == "scanning":
-            self._wait_name = event.name
-            self._wait_until = time.monotonic() + event.wait_s
-            self._countdown.start()
-            self._update_countdown()
-        elif kind == "scan_done":
-            self._stop_timers()
-            if self.servo_enabled:
-                if self._j3_at_start:
-                    self._disable_servo("scan finished")
-                else:
-                    self._j3_disable_at_start = True
-            self._set_state("idle", "Scan finished. Press Finish to show the point cloud."
-                            + (" J3 is disabled: support the forearm." if self.servo_used else ""),
-                            kind="done")
-        elif kind == "stopped":
-            # Only a move the Teensy has announced can be the one that stopped; in
-            # "starting" this is a late reply to an earlier E-Stop.
-            if self.state in ("scanning", "homing"):
-                self._stop_timers()
-                self._disable_servo("J1/J2 stopped")
-                self._set_state("stopped", "Arm stopped.", kind="alarm")
-        elif kind == "scan_error":
-            self._stop_timers()
-            self._disable_servo("scan error")
-            self._set_state("idle", event.line, kind="alarm")
-
-    def _update_countdown(self) -> None:
-        left = max(0.0, self._wait_until - time.monotonic())
-        self._status_label.setText(f"At {self._wait_name}: aim the camera  ({left:.0f} s)")
-
-    def _stop_timers(self) -> None:
-        self._countdown.stop()
-        self._start_watchdog.stop()
-
-    # display --------------------------------------------------------------------------
+    # display ----------------------------------------------------------------------------
 
     def _set_state(self, state: str, message: str, kind: str = "idle") -> None:
         self.state = state
         self._status_label.setText(message)
-        self._status_kind = kind
+        self._status_label.setStyleSheet(f"color: {STATUS_COLOURS[kind]};")
         self._apply_state()
+        self.state_changed.emit(state)
 
     def _apply_state(self) -> None:
-        connected = self.state != "disconnected"
-        moving = self.state in MOVING_STATES
-        self._start_button.setEnabled(self.state in ("idle", "stopped"))
-        self._home_button.setEnabled(self.state in ("idle", "stopped"))
-        self._finish_button.setEnabled(not moving)
-        self._estop_button.setEnabled(connected)
-        any_link = connected or self._servo is not None
-        for widget in (self._port_combo, self._refresh_button, self._servo_box, self._servo_combo):
-            widget.setEnabled(not any_link)
-        self._connect_button.setText("Disconnect" if any_link else "Connect")
-        if not self.servo_used:
-            self._servo_label.setText("J3 not used")
-        if self.state == "disconnected" and not self._status_label.text():
-            self._status_label.setText("Not connected")
-        colour = STATUS_COLOURS[self._status_kind]
-        self._status_label.setStyleSheet(f"color: {colour};")
-        self.state_changed.emit(self.state)
+        s = self.state
+        linked = s != "disconnected"
+        idle = s in ("connected", "ready", "stopped")
+        self._run_button.setEnabled(idle and self.arm.connected)
+        self._home_button.setEnabled(idle and self.arm.connected)
+        self._pause_button.setEnabled(s in ("scanning", "paused"))
+        self._pause_button.setText("Resume" if s == "paused" else "Pause")
+        self._release_button.setEnabled(self.arm.ready and s not in MOVING_STATES)
+        self._finish_button.setEnabled(s not in MOVING_STATES)
+        self._estop_button.setEnabled(linked)
+        for w in (self._teensy_combo, self._can_combo, self._refresh_button):
+            w.setEnabled(not linked)
+        self._connect_button.setText("Disconnect" if linked else "Connect")
+        self._connect_button.setEnabled(s not in MOVING_STATES)
+
+    def _show_joints(self) -> None:
+        q = np.degrees(self.arm.joints())
+        readings = self.arm.chain.readings if self.arm.chain is not None else {}
+        parts = []
+        for i, name in enumerate(self.model.names):
+            if i < 2:
+                parts.append(f"{name} {q[i]:+7.1f}" if self.arm.connected else f"{name}      --")
+                continue
+            r = readings.get(name)
+            if r is None:
+                parts.append(f"{name}      --")
+            elif r.joint_deg is None:
+                parts.append(f"{name} motor {r.motor_deg:+.1f} (not calibrated)")
+            else:
+                parts.append(f"{name} {r.joint_deg:+7.1f}" + ("" if r.enabled else "  (off)"))
+        self._joints_label.setText("\n".join(["   ".join(parts[:2])] + parts[2:]))
 
     def _append(self, text: str) -> None:
         self._log.appendPlainText(text)
+
+    # connection -------------------------------------------------------------------------
+
+    def _toggle_connection(self) -> None:
+        if self.state == "disconnected":
+            self.connect_ports(self._selected(self._teensy_combo), self._selected(self._can_combo))
+        else:
+            self.disconnect_ports()
+
+    def connect_ports(self, teensy_port: str, can_port: str) -> None:
+        if not teensy_port or not can_port:
+            self._set_state("disconnected", "Choose both ports (Teensy and CAN board)", "alarm")
+            return
+        self._append(f"connecting: Teensy {teensy_port}, CAN {can_port} ...")
+        self._set_state("connecting", "Connecting ...", "busy")
+        t, c, m = self._openers
+        self.arm.connect_ports(teensy_port, can_port, t, c, m)
+
+    def disconnect_ports(self) -> None:
+        self._stop_runner()
+        self.arm.disconnect_ports()
+        self._follow(False)
+        self._set_state("disconnected", "Not connected")
+        self._show_joints()
+
+    def shutdown(self) -> None:
+        """Stop any scan, disable J3..J6 and close the ports; for closing the window."""
+        if self.state != "disconnected":
+            if self.state in MOVING_STATES:
+                self.emergency_stop()
+            self.arm.disconnect_ports()
+
+    def _on_connection(self, connected: bool) -> None:
+        if connected:
+            missing = self.hw.uncalibrated()
+            note = (" Not calibrated yet: " + "; ".join(missing) + "." if missing else "")
+            self._set_state("connected", "Connected. Motors J3–J6 are off." + note,
+                            "alarm" if missing else "idle")
+        elif self.state not in ("disconnected", "connecting"):
+            self._stop_runner()
+            self._follow(False)
+            self._set_state("stopped", "Connection lost: motors stopped / disabled", "alarm")
+        self._show_joints()
+
+    def _on_failed(self, message: str) -> None:
+        self._append(f"ERROR: {message}")
+        if self.state == "connecting":
+            self.arm.disconnect_ports()
+            self._set_state("disconnected", message, "alarm")
+        elif self.state == "enabling":
+            self._after_ready = None
+            self._set_state("connected", message, "alarm")
+        else:
+            self._status_label.setText(message)
+            self._status_label.setStyleSheet(f"color: {STATUS_COLOURS['alarm']};")
+
+    def _on_ready(self, ready: bool) -> None:
+        self._show_joints()
+        if ready and self.state == "enabling":
+            self._set_state("ready", "Motors enabled and holding", "done")
+            then, self._after_ready = self._after_ready, None
+            if then is not None:
+                then()
+        elif not ready and self.state == "ready":
+            self._set_state("connected", "Motors J3–J6 are off")
+        self._apply_state()
+
+    def _ensure_ready(self, then) -> None:
+        """Run ``then`` now if the motors are enabled, else enable them first."""
+        if self.arm.ready:
+            then()
+            return
+        self._after_ready = then
+        self._set_state("enabling", "Enabling J3–J6: keep the arm still at the zero pose ...", "busy")
+        self.arm.prepare()
+
+    # actions -------------------------------------------------------------------------------
+
+    def _views(self):
+        if self.scan_plan is None:
+            return None, "no scan plan"
+        if self.scan_plan.range is None:
+            return None, "no size range: enter the object size"
+        views = self.scan_plan.ticked_views()
+        if not views:
+            return None, "no view is ticked"
+        return views, ""
+
+    def run_scan(self) -> None:
+        views, why = self._views()
+        if views is None:
+            self._set_state(self.state, f"Cannot run: {why}", "alarm")
+            return
+        self._ensure_ready(lambda: self._start_scan(views))
+
+    def _start_scan(self, views) -> None:
+        self.arm.model = self.scan_plan.scene            # safety checks against this object
+        poses = views + [("home", np.zeros(6))]
+        self.runner = ScanRunner(self.arm, poses, self.model.dwell_s, self)
+        self.runner.progress.connect(self._on_progress)
+        self.runner.finished.connect(self._on_scan_finished)
+        self._follow(True)
+        self._append(f"scan: {', '.join(n for n, _ in views)} -> home")
+        self._set_state("scanning", f"Scanning {len(views)} views ...", "busy")
+        self.runner.start()
+
+    def _on_progress(self, text: str) -> None:
+        self._append(text)
+        if self.state in ("scanning", "paused"):
+            paused = text.startswith("paused")
+            self._set_state("paused" if paused else "scanning", text[0].upper() + text[1:],
+                            "alarm" if text.startswith("refused") else "busy")
+
+    def _on_scan_finished(self, done: bool) -> None:
+        self._follow(False)
+        if done:
+            self._set_state("ready", "Scan finished, back home. Motors holding.", "done")
+        elif self.state != "stopped":
+            text = self._status_label.text()
+            self._set_state("ready" if self.arm.ready else "connected",
+                            text if text.startswith("Refused") else "Scan stopped", "alarm")
+
+    def toggle_pause(self) -> None:
+        if self.runner is None or not self.runner.running:
+            return
+        if self.runner.paused:
+            self.runner.resume()
+            self._set_state("scanning", "Resumed", "busy")
+        else:
+            self.runner.pause()
+            self._set_state("paused", "Pausing at the next view ...", "busy")
+
+    def go_home(self) -> None:
+        self._ensure_ready(self._start_home)
+
+    def _start_home(self) -> None:
+        if np.allclose(self.arm.joints(), 0.0, atol=np.radians(0.2)):
+            self._set_state("ready", "Already at home", "done")
+            return
+        try:
+            move = self.arm.move_to(np.zeros(6))
+        except MoveRefused as exc:
+            self._set_state("ready", "Home refused: " + "; ".join(exc.problems), "alarm")
+            return
+        self._follow(True)
+        t = self.arm.move_time(move.q0, move.q1, move.duration)
+        self._set_state("homing", f"Going home ({t:.0f} s)", "busy")
+
+    def _on_move_finished(self, arrived: bool) -> None:
+        if self.state == "homing":
+            self._follow(False)
+            self._set_state("ready" if self.arm.ready else "connected",
+                            "At home" if arrived else "Home move stopped", "done" if arrived else "alarm")
+
+    def release(self) -> None:
+        self.arm.release()
+
+    def emergency_stop(self) -> None:
+        if self.state == "disconnected":
+            return
+        self._after_ready = None
+        self._stop_runner()
+        self.arm.emergency_stop()
+        self._follow(False)
+        self._append("E-STOP")
+        self._set_state("stopped", "E-STOP: J1/J2 stopped, J3–J6 disabled (support the arm).", "alarm")
+
+    def _stop_runner(self) -> None:
+        if self.runner is not None and self.runner.running:
+            self.runner.stop()
+
+    def _follow(self, on: bool) -> None:
+        """Show the real arm in the Scan plan view while it moves (and lock the preview)."""
+        if self.scan_plan is not None:
+            self.scan_plan.follow(self.arm if on else None)

@@ -1,7 +1,7 @@
 """Serial link to the Teensy 4.1 that drives the J1 and J2 steppers.
 
 The Teensy runs ``firmware/stepper_bench_test`` from the ME470-control repository
-(v18 or later). It reads one command per line and prints plain-text lines back;
+(v19 or later for ``goto``). It reads one command per line and prints plain-text lines back;
 this module sends the commands and turns the lines it gets into events.
 
 Commands used here:
@@ -12,6 +12,8 @@ Commands used here:
   sketch keeps counting where it is. Sent while idle, it only prints the help.
 * ``pos``: print the current joint angles.
 * ``home``: J1 and J2 back to 0 deg, 0 deg (the pose at Teensy start-up).
+* ``goto A B S`` (v19): J1 to A deg and J2 to B deg together, at most S deg/s. The
+  sketch refuses targets outside its own limits ("goto rejected: ...").
 
 The Teensy's USB serial port does not reset the board when it is opened, so
 connecting keeps the position the Teensy counted since it started.
@@ -39,6 +41,10 @@ CMD_START_SCAN = "start_scan"
 CMD_STOP = "stop"
 CMD_POSITION = "pos"
 CMD_HOME = "home"
+
+
+def goto_command(j1_deg: float, j2_deg: float, speed_deg_s: float) -> str:
+    return f"goto {j1_deg:.3f} {j2_deg:.3f} {speed_deg_s:.3f}"
 
 
 class SerialPort(Protocol):
@@ -92,7 +98,8 @@ class TeensyEvent:
 
     kind: ``scan_started`` (stops, wait_s), ``moving`` (index, stops, name),
     ``waiting`` (wait_s, name), ``scan_done``, ``stopped``, ``position`` (j1, j2),
-    ``scan_error`` (text), ``home_started``, ``move_done`` (end of any single
+    ``scan_error`` (text), ``home_started``, ``goto_started``, ``goto_rejected`` (v19),
+    ``move_done`` (end of any single
     move: "done" or "already there"), ``axis_plan`` (name, pulses: printed before a
     move), ``lead_axis`` (name, rate), ``hello`` (version) or ``other``.
     """
@@ -120,6 +127,8 @@ _PATTERNS = [
     ("position", re.compile(rf"^position: J1 {_NUMBER} deg, J2 {_NUMBER} deg")),
     ("scan_error", re.compile(r"^scan order has unknown waypoint")),
     ("home_started", re.compile(r"^--- home: ")),
+    ("goto_started", re.compile(r"^--- goto: ")),
+    ("goto_rejected", re.compile(r"^goto rejected: ")),
     ("move_done", re.compile(r"^(done|already there)$")),
     ("hello", re.compile(r"^Stepper bench test \((v\d+)\)")),
     ("axis_plan", re.compile(rf"^(J\d): {_NUMBER} -> {_NUMBER} deg, (-?\d+) pulses")),

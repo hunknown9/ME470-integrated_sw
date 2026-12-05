@@ -212,3 +212,39 @@ def test_home_moves_the_simulated_arm_back_to_zero():
         assert plan._home_button.isEnabled() and not plan._stop_button.isEnabled()
     finally:
         plan.shutdown()
+
+
+def test_views_with_a_problem_cannot_be_ticked():
+    app = _app()
+    from PySide6 import QtCore
+    from scanner.ui.scan_plan import ScanPlan
+
+    plan = ScanPlan(load_model())
+    try:
+        plan.set_object_size_mm(6.0 * INCH_MM)
+        bad = [i for i, p in enumerate(plan.problems) if p]
+        assert bad, "6 in should have a view outside the limits"
+        k = bad[0]
+        item = plan._list.topLevelItem(k)
+        assert not item.flags() & QtCore.Qt.ItemFlag.ItemIsUserCheckable
+        plan.set_enabled(k, True)                  # forced tick is undone
+        assert not plan.enabled[k]
+        assert item.checkState(0) == QtCore.Qt.CheckState.Unchecked
+        for i in range(len(plan.poses)):           # tick everything: locked ones stay off
+            plan.set_enabled(i, True)
+        assert plan.enabled == [not p for p in plan.problems]
+    finally:
+        plan.shutdown()
+
+
+def test_j2_up_to_80_makes_every_4_5_and_5_in_view_usable():
+    app = _app()
+    from scanner.ui.scan_plan import ScanPlan
+
+    plan = ScanPlan(load_model())
+    try:
+        for size in (4.5, 5.0):
+            plan.set_object_size_mm(size * INCH_MM)
+            assert plan.range.size_in == size and all(plan.enabled) and not any(plan.problems)
+    finally:
+        plan.shutdown()

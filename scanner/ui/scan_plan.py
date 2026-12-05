@@ -33,7 +33,7 @@ VIEW_OK_COLOUR = (0.3, 0.95, 0.45, 1.0)
 VIEW_BAD_COLOUR = (1.0, 0.35, 0.35, 1.0)
 VIEW_OFF_COLOUR = (0.55, 0.55, 0.6, 0.7)
 VIEW_SEL_COLOUR = (1.0, 0.85, 0.1, 1.0)
-OK_TEXT, BAD_TEXT = "#81c784", "#ff6e6e"
+OK_TEXT, BAD_TEXT, LOCKED_TEXT = "#81c784", "#ff6e6e", "#7a7a7a"
 PICK_PX = 16                  # a click this close to a view dot (screen pixels) selects it
 PREVIEW_SPEEDS = (1.0, 5.0, 20.0)
 DEFAULT_PREVIEW_SPEED = 5.0
@@ -73,6 +73,7 @@ class ScanPlan(QtCore.QObject):
         self.selected: int | None = None
         self._labels: list[gl.GLTextItem] = []
         self.status = ""
+        self.followed = None          # the real arm while it moves (Robot box), else None
 
         self.view = self._build_view()
         self.controls = self._build_controls()
@@ -295,7 +296,8 @@ class ScanPlan(QtCore.QObject):
         views = QtWidgets.QGroupBox("Scan views")
         vl = QtWidgets.QVBoxLayout(views)
         hint = QtWidgets.QLabel("Tick the views to scan. Click a row (or a dot in Scan plan) to "
-                                "see it; click again to go back to all views.")
+                                "see it; click again to go back to all views. Red views break a "
+                                "joint limit or clearance: they stay off.")
         hint.setWordWrap(True)
         vl.addWidget(hint)
         self._list = QtWidgets.QTreeWidget()
@@ -314,7 +316,7 @@ class ScanPlan(QtCore.QObject):
         vl.addWidget(self._coverage_label)
 
         prev = QtWidgets.QHBoxLayout()
-        self._preview_button = QtWidgets.QPushButton("▶  Preview scan")
+        self._preview_button = QtWidgets.QPushButton("▶  Preview")
         self._preview_button.setToolTip("Runs the ticked views in the simulation, from the zero\n"
                                         "pose and back. Nothing moves on the robot.")
         self._preview_button.clicked.connect(self.preview)
@@ -334,6 +336,9 @@ class ScanPlan(QtCore.QObject):
         self._speed.setToolTip("Preview speed (1x = the real arm's joint speeds and waits)")
         self._speed.currentIndexChanged.connect(
             lambda _: setattr(self.arm, "speed_factor", float(self._speed.currentData())))
+        for w in (self._preview_button, self._pause_button, self._home_button, self._stop_button,
+                  self._speed):
+            w.setMinimumWidth(44)   # the row shrinks with the panel instead of overflowing it
         prev.addWidget(self._preview_button, 1)
         prev.addWidget(self._pause_button)
         prev.addWidget(self._home_button)
@@ -450,7 +455,13 @@ class ScanPlan(QtCore.QObject):
         for k, (q, probs) in enumerate(zip(self.poses, self.problems)):
             item = QtWidgets.QTreeWidgetItem([f"{k + 1}", "OK" if not probs else probs[0]
                                               + (f"  (+{len(probs) - 1})" if len(probs) > 1 else "")])
-            item.setFlags(item.flags() | QtCore.Qt.ItemFlag.ItemIsUserCheckable)
+            if probs:   # outside a joint limit or too close: locked off, never visited
+                item.setFlags(item.flags() & ~QtCore.Qt.ItemFlag.ItemIsUserCheckable)
+                item.setForeground(0, QtGui.QColor(LOCKED_TEXT))
+                item.setToolTip(0, "Locked: this view breaks a joint limit or a clearance, "
+                                   "so it cannot be ticked")
+            else:
+                item.setFlags(item.flags() | QtCore.Qt.ItemFlag.ItemIsUserCheckable)
             item.setCheckState(0, QtCore.Qt.CheckState.Checked if self.enabled[k]
                                else QtCore.Qt.CheckState.Unchecked)
             item.setForeground(1, QtGui.QColor(OK_TEXT if not probs else BAD_TEXT))
@@ -463,7 +474,13 @@ class ScanPlan(QtCore.QObject):
     def _on_item_changed(self, item: QtWidgets.QTreeWidgetItem, column: int) -> None:
         k = self._list.indexOfTopLevelItem(item)
         if 0 <= k < len(self.enabled):
-            self.enabled[k] = item.checkState(0) == QtCore.Qt.CheckState.Checked
+            on = item.checkState(0) == QtCore.Qt.CheckState.Checked
+            if on and self.problems[k]:          # locked view: undo the tick
+                self._list.blockSignals(True)
+                item.setCheckState(0, QtCore.Qt.CheckState.Unchecked)
+                self._list.blockSignals(False)
+                on = False
+            self.enabled[k] = on
             self._refresh()
 
     def _on_item_clicked(self, item: QtWidgets.QTreeWidgetItem, column: int) -> None:
@@ -476,7 +493,7 @@ class ScanPlan(QtCore.QObject):
 
     def select(self, k: int | None) -> None:
         """Show view ``k`` (the arm jumps there in the simulation), or all views (None)."""
-        if self.runner is not None and self.runner.running:
+        if (self.runner is not None and self.runner.running) or self.followed is not None:
             return
         self.selected = k
         self._list.blockSignals(True)
@@ -586,16 +603,45 @@ class ScanPlan(QtCore.QObject):
     def _apply_buttons(self) -> None:
         if not hasattr(self, "_preview_button"):
             return
-        running = self.previewing
+        locked = self.followed is not None          # the real arm is moving
+        running = self.previewing or locked
         self._preview_button.setEnabled(not running and self.range is not None and any(self.enabled))
         self._pause_button.setEnabled(running)
-        self._pause_button.setText("Resume" if running and self.runner.paused else "Pause")
-        moving = running or self.arm.is_moving
-        self._stop_button.setEnabled(moving)
-        self._home_button.setEnabled(not moving)
+        self._pause_button.setEnabled(self.previewing)
+        self._pause_button.setText("Resume" if self.previewing and self.runner.paused else "Pause")
+        moving = self.previewing or self.arm.is_moving
+        self._stop_button.setEnabled(moving and not locked)
+        self._home_button.setEnabled(not moving and not locked)
         for w in (self._mode_cube, self._mode_xyz, self._unit, self._edge, *self._xyz,
                   self._range_combo, self._list):
             w.setEnabled(not running)
+
+    # the real arm --------------------------------------------------------------------
+
+    def ticked_views(self) -> list[tuple[str, np.ndarray]]:
+        """The views to scan, in order: ticked and without a problem."""
+        return [(f"view {k + 1}", q.copy()) for k, (q, on, probs)
+                in enumerate(zip(self.poses, self.enabled, self.problems)) if on and not probs]
+
+    def follow(self, arm) -> None:
+        """Draw ``arm`` (the real arm) instead of the preview arm and lock the controls;
+        None goes back to the preview arm."""
+        if arm is self.followed:
+            return
+        if self.followed is not None:
+            self.followed.joints_changed.disconnect(self._draw_arm)
+        self.followed = arm
+        if arm is not None:
+            self.stop()
+            self.selected = None
+            self._list.clearSelection()
+            arm.joints_changed.connect(self._draw_arm)
+            self._draw_arm(arm.joints())
+            self._set_preview_text("The robot is moving: the view shows the real arm.")
+        else:
+            self._draw_arm(self.arm.joints())
+            self._set_preview_text("Simulation only.")
+        self._refresh()
 
     def shutdown(self) -> None:
         self.stop()
