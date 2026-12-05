@@ -28,12 +28,24 @@ from .cloud_view import CursorGLViewWidget
 from .sim_window import (ARM_COLOUR, BOX_COLOUR, CAMERA_COLOUR, COUNT_COLOURS, CURRENT_SEEN_COLOUR,
                          GRAZING_SHADE, JOINT_COLOUR, SPHERE_COLOUR, _box_edges, _frustum,
                          _sphere_lines)
+from .theme import GREEN, RED, TEXT_FAINT, VIEWER_BG, LegendOverlay, mono_font, pin, set_role, set_variant, swatch
 
 VIEW_OK_COLOUR = (0.3, 0.95, 0.45, 1.0)
 VIEW_BAD_COLOUR = (1.0, 0.35, 0.35, 1.0)
 VIEW_OFF_COLOUR = (0.55, 0.55, 0.6, 0.7)
 VIEW_SEL_COLOUR = (1.0, 0.85, 0.1, 1.0)
-OK_TEXT, BAD_TEXT, LOCKED_TEXT = "#81c784", "#ff6e6e", "#7a7a7a"
+OK_TEXT, BAD_TEXT, LOCKED_TEXT = GREEN, RED, TEXT_FAINT
+LEGEND_HTML = (
+    "<b>Views</b> (numbered dots, where the camera stops; click one to show it)<br>"
+    f"{swatch('#4cf273', 'OK')} &nbsp; {swatch('#ff5959', 'a problem')} &nbsp; "
+    f"{swatch('#8c8c99', 'off')} &nbsp; {swatch('#ffd91a', 'selected')}<br><br>"
+    f"<b>Scene</b><br>{swatch('#e6734d', 'object (the size range cube)')}<br>"
+    f"{swatch('#8c8c99', 'scan sphere')} &nbsp; {swatch('#4dd9ff', 'camera view')}<br><br>"
+    "<b>Object faces</b> (darker = grazing angle)<br>"
+    f"{swatch('#38383f', 'not scanned')} &nbsp; {swatch('#f2bf26', '1 view')} &nbsp; "
+    f"{swatch('#8cd94d', '2')} &nbsp; {swatch('#26a64d', '3+')}<br><br>"
+    "<b>Controls</b><br>Trackpad: swipe = pan, Shift+swipe = orbit, pinch = zoom<br>"
+    "Mouse: drag = orbit")
 PICK_PX = 16                  # a click this close to a view dot (screen pixels) selects it
 PREVIEW_SPEEDS = (1.0, 5.0, 20.0)
 DEFAULT_PREVIEW_SPEED = 5.0
@@ -86,7 +98,7 @@ class ScanPlan(QtCore.QObject):
 
     def _build_view(self) -> QtWidgets.QWidget:
         v = CursorGLViewWidget()
-        v.setBackgroundColor("#101015")
+        v.setBackgroundColor(VIEWER_BG)
         grid = gl.GLGridItem()
         grid.setSize(2400, 2400)
         grid.setSpacing(100, 100)
@@ -116,22 +128,12 @@ class ScanPlan(QtCore.QObject):
         v.setCameraPosition(pos=QtGui.QVector3D(600, 0, 300), distance=3000, elevation=25,
                             azimuth=-125)
         self._gl = v
-
-        box = QtWidgets.QWidget()
-        lay = QtWidgets.QVBoxLayout(box)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(0)
-        lay.addWidget(v, 1)
-        legend = QtWidgets.QLabel(
-            "Numbered dots = where the camera stops (green: OK, red: a problem, grey: off, "
-            "yellow: selected; click one to show it). Orange = object (the size range's cube), "
-            "grey = scan sphere, cyan = camera view. Object faces: grey not scanned, yellow 1 view, "
-            "light green 2, green 3+ (darker = grazing angle). "
-            "Trackpad: swipe = pan, Shift+swipe = orbit, pinch = zoom. Mouse: drag = orbit.")
-        legend.setWordWrap(True)
-        legend.setContentsMargins(8, 4, 8, 4)
-        lay.addWidget(legend)
-        return box
+        badge = set_role(QtWidgets.QLabel("Simulation  ·  nothing here moves the robot"), "hint")
+        badge.setObjectName("chip")
+        badge.setAttribute(QtCore.Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        pin(badge, v, "top-left")
+        pin(LegendOverlay(LEGEND_HTML), v, "bottom-left")
+        return v
 
     def _draw_arm(self, q: np.ndarray) -> None:
         p = arm_points(self.scene, q)
@@ -245,7 +247,10 @@ class ScanPlan(QtCore.QObject):
         obj = QtWidgets.QGroupBox("Object")
         form = QtWidgets.QFormLayout(obj)
         form.setFieldGrowthPolicy(QtWidgets.QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+        form.setHorizontalSpacing(12)
+        form.setVerticalSpacing(8)
         mode_row = QtWidgets.QHBoxLayout()
+        mode_row.setSpacing(12)
         self._mode_cube = QtWidgets.QRadioButton("Cube edge")
         self._mode_xyz = QtWidgets.QRadioButton("X / Y / Z")
         self._mode_cube.setChecked(True)
@@ -257,16 +262,20 @@ class ScanPlan(QtCore.QObject):
         mode_row.addWidget(self._mode_cube)
         mode_row.addWidget(self._mode_xyz)
         mode_row.addStretch(1)
-        mode_row.addWidget(self._unit)
         form.addRow("Measure", mode_row)
+        unit_row = QtWidgets.QHBoxLayout()
+        unit_row.addWidget(self._unit)
+        unit_row.addStretch(1)
+        form.addRow("Unit", unit_row)
 
         self._edge = self._size_spin(DEFAULT_SIZE_IN)
         self._xyz = [self._size_spin(DEFAULT_SIZE_IN) for _ in range(3)]
         xyz_row = QtWidgets.QWidget()
         xl = QtWidgets.QHBoxLayout(xyz_row)
         xl.setContentsMargins(0, 0, 0, 0)
+        xl.setSpacing(6)
         for name, spin in zip("XYZ", self._xyz):
-            xl.addWidget(QtWidgets.QLabel(name))
+            xl.addWidget(set_role(QtWidgets.QLabel(name), "hint"))
             xl.addWidget(spin, 1)
         self._size_stack = QtWidgets.QStackedWidget()
         self._size_stack.addWidget(self._edge)
@@ -282,7 +291,7 @@ class ScanPlan(QtCore.QObject):
             self._range_combo.addItem(f"{r.label}  ({len(self.table.poses[r.size_in])} views)", r)
         self._range_combo.activated.connect(self._on_range_chosen)
         form.addRow("Size range", self._range_combo)
-        self._object_label = QtWidgets.QLabel()
+        self._object_label = set_role(QtWidgets.QLabel(), "hint")
         self._object_label.setWordWrap(True)
         form.addRow(self._object_label)
         lay.addWidget(obj)
@@ -295,9 +304,11 @@ class ScanPlan(QtCore.QObject):
         # views -----------------------------------------------------------------
         views = QtWidgets.QGroupBox("Scan views")
         vl = QtWidgets.QVBoxLayout(views)
-        hint = QtWidgets.QLabel("Tick the views to scan. Click a row (or a dot in Scan plan) to "
-                                "see it; click again to go back to all views. Red views break a "
-                                "joint limit or clearance: they stay off.")
+        vl.setSpacing(8)
+        hint = set_role(QtWidgets.QLabel("Tick the views to scan. Click a row (or a dot in Scan "
+                                         "plan) to see it; click again to go back to all views. Red views "
+                                         "break a joint limit or clearance: they stay off."),
+                        "hint")
         hint.setWordWrap(True)
         vl.addWidget(hint)
         self._list = QtWidgets.QTreeWidget()
@@ -305,18 +316,22 @@ class ScanPlan(QtCore.QObject):
         self._list.setHeaderLabels(["View", "Check"])
         self._list.setRootIsDecorated(False)
         self._list.setUniformRowHeights(True)
-        self._list.header().setStretchLastSection(True)
+        self._list.setTextElideMode(QtCore.Qt.TextElideMode.ElideRight)
+        self._list.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        header = self._list.header()
+        header.setStretchLastSection(True)
+        header.setSectionResizeMode(0, QtWidgets.QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(1, QtWidgets.QHeaderView.ResizeMode.Stretch)
         self._list.setMinimumHeight(200)
         self._list.itemChanged.connect(self._on_item_changed)
         self._list.itemClicked.connect(self._on_item_clicked)
         vl.addWidget(self._list)
-        self._coverage_label = QtWidgets.QLabel()
-        self._coverage_label.setFont(QtGui.QFontDatabase.systemFont(
-            QtGui.QFontDatabase.SystemFont.FixedFont))
+        self._coverage_label = set_role(QtWidgets.QLabel(), "mono")
+        self._coverage_label.setFont(mono_font())
         vl.addWidget(self._coverage_label)
 
-        prev = QtWidgets.QHBoxLayout()
-        self._preview_button = QtWidgets.QPushButton("▶  Preview")
+        self._preview_button = QtWidgets.QPushButton("▶  Preview scan")
+        set_variant(self._preview_button, "primary")
         self._preview_button.setToolTip("Runs the ticked views in the simulation, from the zero\n"
                                         "pose and back. Nothing moves on the robot.")
         self._preview_button.clicked.connect(self.preview)
@@ -336,16 +351,17 @@ class ScanPlan(QtCore.QObject):
         self._speed.setToolTip("Preview speed (1x = the real arm's joint speeds and waits)")
         self._speed.currentIndexChanged.connect(
             lambda _: setattr(self.arm, "speed_factor", float(self._speed.currentData())))
-        for w in (self._preview_button, self._pause_button, self._home_button, self._stop_button,
-                  self._speed):
-            w.setMinimumWidth(44)   # the row shrinks with the panel instead of overflowing it
-        prev.addWidget(self._preview_button, 1)
-        prev.addWidget(self._pause_button)
-        prev.addWidget(self._home_button)
-        prev.addWidget(self._stop_button)
-        prev.addWidget(self._speed)
+        prev = QtWidgets.QGridLayout()
+        prev.setHorizontalSpacing(6)
+        prev.setVerticalSpacing(6)
+        prev.addWidget(self._preview_button, 0, 0, 1, 2)
+        prev.addWidget(self._speed, 0, 2)
+        for column, button in enumerate((self._pause_button, self._home_button, self._stop_button)):
+            button.setMinimumWidth(0)
+            prev.addWidget(button, 1, column)
+            prev.setColumnStretch(column, 1)
         vl.addLayout(prev)
-        self._preview_label = QtWidgets.QLabel("Simulation only.")
+        self._preview_label = set_role(QtWidgets.QLabel("Simulation only."), "hint")
         self._preview_label.setWordWrap(True)
         vl.addWidget(self._preview_label)
         lay.addWidget(views)
@@ -365,6 +381,7 @@ class ScanPlan(QtCore.QObject):
         spin.setValue(value)
         spin.setKeyboardTracking(False)
         spin.setFocusPolicy(QtCore.Qt.FocusPolicy.StrongFocus)
+        spin.setMinimumWidth(56)   # three share a row in X / Y / Z mode
         return spin
 
     # object size -----------------------------------------------------------------------

@@ -35,13 +35,13 @@ def run_preview(camera: Camera, capture_dir: Path, screenshot: Path | None = Non
     ``duration_s`` closes the window automatically, saving ``screenshot`` first
     if one was requested; both exist for unattended checks.
     """
-    from PySide6 import QtCore, QtGui, QtWidgets
+    from PySide6 import QtCore, QtWidgets
 
     from .main_window import MainWindow
+    from .theme import apply_theme
 
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(sys.argv[:1])
-    app.setStyle("Fusion")
-    app.setPalette(_dark_palette(QtGui))
+    apply_theme(app)
 
     window = MainWindow(camera, capture_dir, fused_cloud=fused_cloud, robot_port=robot_port,
                         can_port=can_port)
@@ -55,23 +55,3 @@ def run_preview(camera: Camera, capture_dir: Path, screenshot: Path | None = Non
         QtCore.QTimer.singleShot(int(duration_s * 1000), finish)
 
     return app.exec()
-
-
-def _dark_palette(QtGui):
-    """A dark theme, so the panels match the image and 3D views."""
-    roles = QtGui.QPalette.ColorRole
-    colours = {
-        roles.Window: "#25262b", roles.WindowText: "#e6e6e6",
-        roles.Base: "#1b1c20", roles.AlternateBase: "#25262b",
-        roles.Text: "#e6e6e6", roles.Button: "#34353b", roles.ButtonText: "#e6e6e6",
-        roles.ToolTipBase: "#34353b", roles.ToolTipText: "#e6e6e6",
-        roles.Highlight: "#3d6fb4", roles.HighlightedText: "#ffffff",
-        roles.PlaceholderText: "#8a8a8a",
-    }
-    palette = QtGui.QPalette()
-    for role, colour in colours.items():
-        palette.setColor(role, QtGui.QColor(colour))
-    disabled = QtGui.QPalette.ColorGroup.Disabled
-    for role in (roles.WindowText, roles.Text, roles.ButtonText):
-        palette.setColor(disabled, role, QtGui.QColor("#7a7a7a"))
-    return palette

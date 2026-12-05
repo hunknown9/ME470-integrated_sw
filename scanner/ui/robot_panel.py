@@ -23,16 +23,10 @@ from ..robot.damiao_chain import _modes, open_damiao_chain
 from ..robot.hardware import Hardware
 from ..robot.real_arm import RealArm
 from ..robot.teensy import Opener, list_ports, open_serial
+from .theme import AMBER, GREEN, RED, TEXT, mono_font, set_role, set_variant
 
 LOG_LINES = 300
-RUN_STYLE = "QPushButton:enabled { background: #2e7d32; color: white; font-weight: bold; }"
-HOME_STYLE = "QPushButton:enabled { background: #6d5a1f; color: white; font-weight: bold; }"
-FINISH_STYLE = "QPushButton:enabled { background: #1f5f9e; color: white; font-weight: bold; }"
-ESTOP_STYLE = ("QPushButton { background: #c62828; color: white; font-weight: bold; font-size: 16px;"
-               " border: 2px solid #ff8a80; border-radius: 4px; }"
-               "QPushButton:disabled { background: #5a2a2a; color: #b0a0a0; border-color: #6a3a3a; }"
-               "QPushButton:pressed { background: #8e0000; }")
-STATUS_COLOURS = {"idle": "#e6e6e6", "busy": "#ffd54f", "done": "#81c784", "alarm": "#ff6e6e"}
+STATUS_COLOURS = {"idle": TEXT, "busy": AMBER, "done": GREEN, "alarm": RED}
 MOVING_STATES = ("enabling", "scanning", "paused", "homing")
 
 
@@ -68,43 +62,58 @@ class RobotPanel(QtWidgets.QGroupBox):
 
     def _build(self) -> None:
         layout = QtWidgets.QVBoxLayout(self)
+        layout.setSpacing(10)
         grid = QtWidgets.QGridLayout()
+        grid.setHorizontalSpacing(8)
+        grid.setVerticalSpacing(6)
         self._teensy_combo = self._port_combo("Serial port of the Teensy (J1, J2). Close the Arduino "
                                               "Serial Monitor first.")
         self._can_combo = self._port_combo("Serial port of the Damiao USB-to-CAN board (J3..J6).")
         self._refresh_button = QtWidgets.QToolButton()
-        self._refresh_button.setText("⟳")
+        self._refresh_button.setText("↻")
         self._refresh_button.setToolTip("Look for serial ports again")
         self._refresh_button.clicked.connect(lambda: self.refresh_ports())
         self._connect_button = QtWidgets.QPushButton("Connect")
+        set_variant(self._connect_button, "primary")
+        self._connect_button.setToolTip("Opens both ports. Connecting does not move the arm or\n"
+                                        "enable any motor; the CAN encoders are read.")
         self._connect_button.clicked.connect(self._toggle_connection)
-        grid.addWidget(QtWidgets.QLabel("J1/J2"), 0, 0)
+        j12 = QtWidgets.QLabel("J1/J2")
+        j12.setToolTip("Steppers J1 and J2, driven by the Teensy")
+        j36 = QtWidgets.QLabel("J3–J6")
+        j36.setToolTip("Damiao motors J3..J6 on the CAN chain")
+        grid.addWidget(j12, 0, 0)
         grid.addWidget(self._teensy_combo, 0, 1)
         grid.addWidget(self._refresh_button, 0, 2)
-        grid.addWidget(QtWidgets.QLabel("J3–J6"), 1, 0)
-        grid.addWidget(self._can_combo, 1, 1)
-        grid.addWidget(self._connect_button, 1, 2)
+        grid.addWidget(j36, 1, 0)
+        grid.addWidget(self._can_combo, 1, 1, 1, 2)
+        grid.addWidget(self._connect_button, 2, 0, 1, 3)
         grid.setColumnStretch(1, 1)
         layout.addLayout(grid)
 
+        status = QtWidgets.QFrame()
+        status.setObjectName("inset")
+        status_layout = QtWidgets.QVBoxLayout(status)
+        status_layout.setContentsMargins(12, 10, 12, 10)
+        status_layout.setSpacing(4)
         self._status_label = QtWidgets.QLabel()
         self._status_label.setWordWrap(True)
         font = self._status_label.font()
-        font.setBold(True)
         font.setPointSizeF(font.pointSizeF() * 1.1)
+        font.setWeight(QtGui.QFont.Weight.DemiBold)
         self._status_label.setFont(font)
-        layout.addWidget(self._status_label)
-        self._joints_label = QtWidgets.QLabel()
-        self._joints_label.setFont(QtGui.QFontDatabase.systemFont(
-            QtGui.QFontDatabase.SystemFont.FixedFont))
+        status_layout.addWidget(self._status_label)
+        self._joints_label = set_role(QtWidgets.QLabel(), "mono")
+        self._joints_label.setFont(mono_font())
         self._joints_label.setToolTip("Joint angles (deg). A joint whose [hardware] zero and direction "
                                       "are not set shows its raw motor encoder angle instead:\n"
                                       "read it with the arm at the zero pose to calibrate it.")
-        layout.addWidget(self._joints_label)
+        status_layout.addWidget(self._joints_label)
+        layout.addWidget(status)
 
         row = QtWidgets.QHBoxLayout()
         self._run_button = QtWidgets.QPushButton("▶  Run scan")
-        self._run_button.setStyleSheet(RUN_STYLE)
+        set_variant(self._run_button, "success")
         self._run_button.setToolTip("Moves the robot through the views ticked in Scan views, in order,\n"
                                     "waiting at each, then home. The first time, J3..J6 are enabled:\n"
                                     "the arm must be at the zero pose (straight up).")
@@ -113,12 +122,12 @@ class RobotPanel(QtWidgets.QGroupBox):
         self._pause_button.setToolTip("Stops at the next view (after its wait); press again to go on")
         self._pause_button.clicked.connect(self.toggle_pause)
         self._home_button = QtWidgets.QPushButton("Home")
-        self._home_button.setStyleSheet(HOME_STYLE)
+        set_variant(self._home_button, "warning")
         self._home_button.setToolTip("All joints to 0 (the zero pose), one synchronised move")
         self._home_button.clicked.connect(self.go_home)
         for b in (self._run_button, self._pause_button, self._home_button):
             b.setMinimumHeight(34)
-            b.setMinimumWidth(60)   # the row shrinks with the panel instead of overflowing it
+            b.setMinimumWidth(0)    # the row shrinks with the panel instead of overflowing it
         row.addWidget(self._run_button, 2)
         row.addWidget(self._pause_button, 1)
         row.addWidget(self._home_button, 1)
@@ -130,18 +139,19 @@ class RobotPanel(QtWidgets.QGroupBox):
                                         "J1/J2 steppers keep holding.")
         self._release_button.clicked.connect(self.release)
         self._finish_button = QtWidgets.QPushButton("Finish")
-        self._finish_button.setStyleSheet(FINISH_STYLE)
+        set_variant(self._finish_button, "primary")
         self._finish_button.setToolTip("Shows the fused point cloud.")
         self._finish_button.clicked.connect(self.finish_requested)
         for b in (self._release_button, self._finish_button):
-            b.setMinimumWidth(60)
+            b.setMinimumWidth(0)
         row2.addWidget(self._release_button)
         row2.addWidget(self._finish_button)
         layout.addLayout(row2)
 
-        self._estop_button = QtWidgets.QPushButton("E-STOP  (Esc)")
-        self._estop_button.setStyleSheet(ESTOP_STYLE)
+        self._estop_button = QtWidgets.QPushButton("E-STOP   ·   Esc")
+        set_variant(self._estop_button, "danger")
         self._estop_button.setMinimumHeight(48)
+        self._estop_button.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
         self._estop_button.setToolTip(
             "Stops J1/J2 where they are and disables J3..J6 (they go limp: support the arm).\n"
             "Software stop over USB: if a cable or this program fails, use the power switch.")
@@ -152,8 +162,8 @@ class RobotPanel(QtWidgets.QGroupBox):
         self._log.setReadOnly(True)
         self._log.setMaximumBlockCount(LOG_LINES)
         self._log.setFixedHeight(110)
-        self._log.setFont(QtGui.QFontDatabase.systemFont(QtGui.QFontDatabase.SystemFont.FixedFont))
-        self._log.setPlaceholderText("Robot messages")
+        self._log.setFont(mono_font())
+        self._log.setPlaceholderText("Robot messages appear here")
         layout.addWidget(self._log)
         self._show_joints()
 
@@ -163,7 +173,7 @@ class RobotPanel(QtWidgets.QGroupBox):
         combo.setEditable(True)
         combo.setToolTip(tooltip)
         combo.setSizePolicy(QtWidgets.QSizePolicy.Policy.Expanding, QtWidgets.QSizePolicy.Policy.Fixed)
-        combo.setMinimumContentsLength(8)
+        combo.setMinimumContentsLength(6)
         # long port names must not widen the panel: the combo shrinks, the list shows them whole
         combo.setSizeAdjustPolicy(
             QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
@@ -222,6 +232,11 @@ class RobotPanel(QtWidgets.QGroupBox):
         for w in (self._teensy_combo, self._can_combo, self._refresh_button):
             w.setEnabled(not linked)
         self._connect_button.setText("Disconnect" if linked else "Connect")
+        variant = "" if linked else "primary"
+        if self._connect_button.property("variant") != variant:
+            set_variant(self._connect_button, variant)
+            self._connect_button.style().unpolish(self._connect_button)
+            self._connect_button.style().polish(self._connect_button)
         self._connect_button.setEnabled(s not in MOVING_STATES)
 
     def _show_joints(self) -> None:

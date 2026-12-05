@@ -65,6 +65,10 @@ the camera before starting this application.**
 
 ## Robot control
 
+The **Robot** box is at the bottom of the **Control** page of the side panel. The
+**E-STOP** button sits above the side panel's pages, so it is always visible, and
+the bar at the top of the window shows whether the camera and the robot are connected.
+
 See [docs/robot_control.md](docs/robot_control.md): hardware path, how a move is timed,
 the buttons, the safe-enable rules, the calibration still needed (zero and direction of
 J3..J6) and a suggested first test. Short version:
@@ -95,8 +99,9 @@ the scan sequence, E-STOP with Esc. Every parameter is in `config/robot.toml`. D
 * **Depth**: distance along the optical axis, near = bright. Black pixels have
   no valid depth. Hover over either image to read that pixel's X, Y, Z.
 * **3D view**: the same frame as a point cloud in the camera's frame.
-* **Status bar**: frame rate, frame ID, share of valid pixels, and the median
-  distance at the image centre (the `+` mark).
+* **Readout** (top left of the 3D view): frame rate, frame ID, share of valid
+  pixels, and the median distance at the image centre. **Legend** (bottom left)
+  opens the axis colours and mouse controls. Messages appear in the top bar.
 * **Capture frame** saves the next frame, with a screenshot of the window, to its
   own folder in the output folder.
 * **Camera settings** tab: whichever tuning features the connected camera

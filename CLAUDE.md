@@ -45,10 +45,14 @@ Explain steps to the user in plain words; they are not a software person.
   shown as clickable dots in the simulator. `scanner/arm/planning.py`: covering-cube edge ->
   fitted scan sphere -> chosen scan poses ("Plan views for this cube"). Developer tool
   only: the team chose predefined poses per size instead (2026-12-03).
-- Operator window (`scanner/ui/main_window.py`, 2026-12-04): main tabs Camera (live 3D
-  cloud; intensity/depth images removed) and Scan plan; right side: status + E-STOP
-  (always visible), tabs Control (Object, Scan views, Robot box) and Camera settings
-  (Display section collapsed at the bottom). `scanner/ui/scan_plan.py`: object size
+- Operator window (`scanner/ui/main_window.py`, 2026-12-04): top nav bar (Camera / Scan
+ plan switch, Ctrl+1/2, latest message, camera and robot chips; the status bar is hidden
+ and its messages go there). Main views Camera (live 3D cloud, readouts and legend float
+ over it) and Scan plan; right side: E-STOP (always visible) above the pages Control
+ (Object, Scan views, Robot box) and Camera settings (Display section collapsed at the
+ bottom). Look: `scanner/ui/theme.py` (palette, style sheet, `role` / `variant`
+ properties, bundled Inter + JetBrains Mono in `scanner/ui/assets/fonts`); keep the side
+ pages' minimum width under the sidebar's (380 px). `scanner/ui/scan_plan.py`: object size
   (cube edge or X/Y/Z, in or mm) -> size range -> the range's views from the waypoint
   file, tick on/off (views with a problem are locked off), click to show, simulated
   Preview / Pause / Home / Stop; the Robot box runs the ticked views on the real arm.
