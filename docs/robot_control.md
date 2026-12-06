@@ -35,7 +35,7 @@ selected size range. Then (`RealArm._execute`):
 3. The move ends when the Teensy prints `done` and every CAN motor has arrived. A Teensy
    refusal, a CAN fault or no arrival within T + 5 s stops everything.
 
-## Buttons (Control tab, Robot box)
+## Buttons (Robot Control page)
 
 | Button | What it does |
 |---|---|
@@ -97,7 +97,7 @@ direction = 1          # +1: encoder grows when the joint turns +; -1: it shrink
 Until both are set, the joint is shown as `Jn motor <angle> (not calibrated)` and Run /
 Home refuse to enable anything. To measure (motors stay off, nothing moves by itself):
 
-1. Connect. The Robot box shows each CAN joint's raw encoder angle.
+1. Connect. The Robot Control page shows each CAN joint's raw encoder angle.
 2. Put the arm at the zero pose (all joints 0: arm straight up, as in the Scan plan view at
    zero). Write down each reading: that is `zero_motor_deg`.
 3. Turn each joint a little by hand in its + direction (as the kinematics define it; see

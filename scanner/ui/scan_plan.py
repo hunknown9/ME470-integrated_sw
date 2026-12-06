@@ -3,10 +3,10 @@ range, and a simulated preview of the scan.
 
 ``ScanPlan`` holds the state and builds two widgets that share it:
 
-* ``view``: the "Scan plan" tab, the arm in 3D with the object, the scan sphere, the
+* ``view``: the "Scan Path" view, the arm in 3D with the object, the scan sphere, the
   views (numbered dots where the camera will be) and the object faces coloured by what
   the views scan;
-* ``controls``: the Object and Scan views boxes of the Control tab.
+* ``controls``: the Object, Scan views and Preview sections of the Scan Path page.
 
 The arm here is a simulation (``SimArm``): nothing in this module talks to hardware.
 """
@@ -28,7 +28,8 @@ from .cloud_view import CursorGLViewWidget
 from .sim_window import (ARM_COLOUR, BOX_COLOUR, CAMERA_COLOUR, COUNT_COLOURS, CURRENT_SEEN_COLOUR,
                          GRAZING_SHADE, JOINT_COLOUR, SPHERE_COLOUR, _box_edges, _frustum,
                          _sphere_lines)
-from .theme import GREEN, RED, TEXT_FAINT, VIEWER_BG, LegendOverlay, mono_font, pin, set_role, set_variant, swatch
+from .theme import (GREEN, PRIMARY_TEXT, RED, TEXT_FAINT, VIEWER_BG, set_icon, ComboBox, LegendOverlay, Section, mono_font, pin,
+                    set_role, set_variant, swatch)
 
 VIEW_OK_COLOUR = (0.3, 0.95, 0.45, 1.0)
 VIEW_BAD_COLOUR = (1.0, 0.35, 0.35, 1.0)
@@ -47,10 +48,17 @@ LEGEND_HTML = (
     "<b>Controls</b><br>Trackpad: swipe = pan, Shift+swipe = orbit, pinch = zoom<br>"
     "Mouse: drag = orbit")
 PICK_PX = 16                  # a click this close to a view dot (screen pixels) selects it
-PREVIEW_SPEEDS = (1.0, 5.0, 20.0)
-DEFAULT_PREVIEW_SPEED = 5.0
+PREVIEW_SPEEDS = (1.0, 5.0, 10.0, 25.0)
+DEFAULT_PREVIEW_SPEED = 10.0
 UNITS = {"in": INCH_MM, "mm": 1.0}
 DEFAULT_SIZE_IN = 6.0
+OBJECT_INFO = ("Enter the object's measured X, Y and Z size. The longest side picks the size "
+               "range, and with it the set of predefined scan views.")
+VIEWS_INFO = ("Tick the views to scan. Click a row (or a dot in Scan Path) to see it; click "
+              "again to go back to all views. Red views break a joint limit or clearance: "
+              "they stay off.")
+PREVIEW_INFO = ("Runs the ticked views in the simulation, from the zero pose and back. "
+                "Simulation only: nothing here moves the robot.")
 MIN_PATCHES_PER_EDGE = 8      # small cubes get smaller patches so the colouring still shows
 
 
@@ -131,8 +139,8 @@ class ScanPlan(QtCore.QObject):
         badge = set_role(QtWidgets.QLabel("Simulation  ·  nothing here moves the robot"), "hint")
         badge.setObjectName("chip")
         badge.setAttribute(QtCore.Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        pin(badge, v, "top-left")
-        pin(LegendOverlay(LEGEND_HTML), v, "bottom-left")
+        pin(badge, v, "bottom-left")
+        pin(LegendOverlay(LEGEND_HTML, align="right"), v, "bottom-right")
         return v
 
     def _draw_arm(self, q: np.ndarray) -> None:
@@ -242,75 +250,49 @@ class ScanPlan(QtCore.QObject):
         panel = QtWidgets.QWidget()
         lay = QtWidgets.QVBoxLayout(panel)
         lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
 
         # object --------------------------------------------------------------
-        obj = QtWidgets.QGroupBox("Object")
-        form = QtWidgets.QFormLayout(obj)
-        form.setFieldGrowthPolicy(QtWidgets.QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
-        form.setHorizontalSpacing(12)
-        form.setVerticalSpacing(8)
-        mode_row = QtWidgets.QHBoxLayout()
-        mode_row.setSpacing(12)
-        self._mode_cube = QtWidgets.QRadioButton("Cube edge")
-        self._mode_xyz = QtWidgets.QRadioButton("X / Y / Z")
-        self._mode_cube.setChecked(True)
-        self._mode_cube.setToolTip("Edge of the smallest cube the object fits in")
-        self._mode_xyz.setToolTip("Measured length, width and height: the longest one is used")
-        self._unit = QtWidgets.QComboBox()
+        obj = Section("Object", OBJECT_INFO)
+        self._object_section = obj
+        form = obj.form()
+        self._unit = ComboBox()
         self._unit.addItems(list(UNITS))
         self._unit.setToolTip("Unit of the size boxes")
-        mode_row.addWidget(self._mode_cube)
-        mode_row.addWidget(self._mode_xyz)
-        mode_row.addStretch(1)
-        form.addRow("Measure", mode_row)
-        unit_row = QtWidgets.QHBoxLayout()
-        unit_row.addWidget(self._unit)
-        unit_row.addStretch(1)
-        form.addRow("Unit", unit_row)
-
-        self._edge = self._size_spin(DEFAULT_SIZE_IN)
         self._xyz = [self._size_spin(DEFAULT_SIZE_IN) for _ in range(3)]
-        xyz_row = QtWidgets.QWidget()
-        xl = QtWidgets.QHBoxLayout(xyz_row)
-        xl.setContentsMargins(0, 0, 0, 0)
-        xl.setSpacing(6)
+        size_row = QtWidgets.QHBoxLayout()
+        size_row.setContentsMargins(0, 0, 0, 0)
+        size_row.setSpacing(6)
         for name, spin in zip("XYZ", self._xyz):
-            xl.addWidget(set_role(QtWidgets.QLabel(name), "hint"))
-            xl.addWidget(spin, 1)
-        self._size_stack = QtWidgets.QStackedWidget()
-        self._size_stack.addWidget(self._edge)
-        self._size_stack.addWidget(xyz_row)
-        self._size_stack.setSizePolicy(QtWidgets.QSizePolicy.Policy.Preferred,
-                                       QtWidgets.QSizePolicy.Policy.Fixed)
-        form.addRow("Size", self._size_stack)
+            spin.setToolTip(f"Measured {name} size of the object")
+            size_row.addWidget(set_role(QtWidgets.QLabel(name), "hint"))
+            size_row.addWidget(spin, 1)
+        self._unit.setFixedWidth(76)
+        size_row.addWidget(self._unit)
+        form.addRow(size_row)       # full width: three boxes and the unit share the row
 
-        self._range_combo = QtWidgets.QComboBox()
+        self._range_combo = ComboBox()
         self._range_combo.setToolTip("Pose set used: picked from the size; choose another to\n"
                                      "try it (it then stays until the size changes).")
         for r in (self.table.ranges if self.table else []):
             self._range_combo.addItem(f"{r.label}  ({len(self.table.poses[r.size_in])} views)", r)
         self._range_combo.activated.connect(self._on_range_chosen)
         form.addRow("Size range", self._range_combo)
-        self._object_label = set_role(QtWidgets.QLabel(), "hint")
+        # only shown for something the operator must notice; the rest is behind the "i"
+        self._object_label = QtWidgets.QLabel()
         self._object_label.setWordWrap(True)
+        self._object_label.setStyleSheet(f"color: {BAD_TEXT};")
+        self._object_label.hide()
         form.addRow(self._object_label)
         lay.addWidget(obj)
 
-        self._mode_cube.toggled.connect(self._on_mode)
         self._unit.currentTextChanged.connect(self._on_unit)
-        for spin in (self._edge, *self._xyz):
+        for spin in self._xyz:
             spin.valueChanged.connect(lambda _: self._on_size_edited())
 
         # views -----------------------------------------------------------------
-        views = QtWidgets.QGroupBox("Scan views")
-        vl = QtWidgets.QVBoxLayout(views)
-        vl.setSpacing(8)
-        hint = set_role(QtWidgets.QLabel("Tick the views to scan. Click a row (or a dot in Scan "
-                                         "plan) to see it; click again to go back to all views. Red views "
-                                         "break a joint limit or clearance: they stay off."),
-                        "hint")
-        hint.setWordWrap(True)
-        vl.addWidget(hint)
+        views = Section("Scan views", VIEWS_INFO)
+        vl = views.vbox()
         self._list = QtWidgets.QTreeWidget()
         self._list.setColumnCount(2)
         self._list.setHeaderLabels(["View", "Check"])
@@ -322,29 +304,37 @@ class ScanPlan(QtCore.QObject):
         header.setStretchLastSection(True)
         header.setSectionResizeMode(0, QtWidgets.QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(1, QtWidgets.QHeaderView.ResizeMode.Stretch)
-        self._list.setMinimumHeight(200)
+        self._list.setMinimumHeight(250)    # eight views without scrolling
         self._list.itemChanged.connect(self._on_item_changed)
         self._list.itemClicked.connect(self._on_item_clicked)
         vl.addWidget(self._list)
         self._coverage_label = set_role(QtWidgets.QLabel(), "mono")
         self._coverage_label.setFont(mono_font())
         vl.addWidget(self._coverage_label)
+        lay.addWidget(views)
 
-        self._preview_button = QtWidgets.QPushButton("▶  Preview scan")
+        # preview -----------------------------------------------------------------
+        preview = Section("Preview", PREVIEW_INFO)
+        pl = preview.vbox()
+        self._preview_button = QtWidgets.QPushButton(" Preview scan")
         set_variant(self._preview_button, "primary")
+        set_icon(self._preview_button, "play", PRIMARY_TEXT)
         self._preview_button.setToolTip("Runs the ticked views in the simulation, from the zero\n"
                                         "pose and back. Nothing moves on the robot.")
         self._preview_button.clicked.connect(self.preview)
-        self._pause_button = QtWidgets.QPushButton("Pause")
+        self._pause_button = QtWidgets.QPushButton(" Pause")
+        set_icon(self._pause_button, "pause")
         self._pause_button.setToolTip("Stops at the next view (after its capture wait)")
         self._pause_button.clicked.connect(self.toggle_pause)
-        self._home_button = QtWidgets.QPushButton("Home")
+        self._home_button = QtWidgets.QPushButton(" Home")
+        set_icon(self._home_button, "home")
         self._home_button.setToolTip("Moves the simulated arm back to the zero configuration\n"
                                      "(all joints 0) on a normal timed move.")
         self._home_button.clicked.connect(self.go_home)
-        self._stop_button = QtWidgets.QPushButton("Stop")
+        self._stop_button = QtWidgets.QPushButton(" Stop")
+        set_icon(self._stop_button, "stop")
         self._stop_button.clicked.connect(self.stop)
-        self._speed = QtWidgets.QComboBox()
+        self._speed = ComboBox()
         for s in PREVIEW_SPEEDS:
             self._speed.addItem(f"{s:g}x", s)
         self._speed.setCurrentIndex(PREVIEW_SPEEDS.index(DEFAULT_PREVIEW_SPEED))
@@ -360,17 +350,23 @@ class ScanPlan(QtCore.QObject):
             button.setMinimumWidth(0)
             prev.addWidget(button, 1, column)
             prev.setColumnStretch(column, 1)
-        vl.addLayout(prev)
+        pl.addLayout(prev)
         self._preview_label = set_role(QtWidgets.QLabel("Simulation only."), "hint")
         self._preview_label.setWordWrap(True)
-        vl.addWidget(self._preview_label)
-        lay.addWidget(views)
+        pl.addWidget(self._preview_label)
+        lay.addWidget(preview)
         self._apply_buttons()
 
         if self.load_error:
-            self._object_label.setText(f"Waypoint file not loaded: {self.load_error}")
-            self._object_label.setStyleSheet(f"color: {BAD_TEXT};")
+            self._set_object_text("", f"Waypoint file not loaded: {self.load_error}")
         return panel
+
+    def _set_object_text(self, details: str, warning: str = "") -> None:
+        """``details`` go behind the Object section's "i"; a ``warning`` shows in the page."""
+        self.object_details = details
+        self._object_section.set_info("\n\n".join(filter(None, (OBJECT_INFO, details))))
+        self._object_label.setText(warning)
+        self._object_label.setVisible(bool(warning))
 
     @staticmethod
     def _size_spin(value: float) -> QtWidgets.QDoubleSpinBox:
@@ -381,7 +377,7 @@ class ScanPlan(QtCore.QObject):
         spin.setValue(value)
         spin.setKeyboardTracking(False)
         spin.setFocusPolicy(QtCore.Qt.FocusPolicy.StrongFocus)
-        spin.setMinimumWidth(56)   # three share a row in X / Y / Z mode
+        spin.setMinimumWidth(56)   # three share a row with the unit
         return spin
 
     # object size -----------------------------------------------------------------------
@@ -391,26 +387,20 @@ class ScanPlan(QtCore.QObject):
         return UNITS[self._unit.currentText()]
 
     def longest_mm(self) -> float:
-        if self._mode_cube.isChecked():
-            return self._edge.value() * self.unit_mm
         return max(s.value() for s in self._xyz) * self.unit_mm
 
     def set_object_size_mm(self, edge_mm: float) -> None:
-        """Cube-edge mode with this edge (used at start and by tests)."""
-        self._mode_cube.setChecked(True)
-        self._edge.blockSignals(True)
-        self._edge.setValue(edge_mm / self.unit_mm)
-        self._edge.blockSignals(False)
-        self._on_size_edited()
-
-    def _on_mode(self, cube: bool) -> None:
-        self._size_stack.setCurrentIndex(0 if cube else 1)
+        """A cube with this edge: X, Y and Z all set to it (used at start and by tests)."""
+        for spin in self._xyz:
+            spin.blockSignals(True)
+            spin.setValue(edge_mm / self.unit_mm)
+            spin.blockSignals(False)
         self._on_size_edited()
 
     def _on_unit(self, unit: str) -> None:
         old = INCH_MM if unit == "mm" else 1.0       # the unit before the switch
         new = UNITS[unit]
-        for spin in (self._edge, *self._xyz):
+        for spin in self._xyz:
             spin.blockSignals(True)
             spin.setDecimals(1 if unit == "mm" else 2)
             spin.setSingleStep(10.0 if unit == "mm" else 0.5)
@@ -436,10 +426,9 @@ class ScanPlan(QtCore.QObject):
         if r is None:
             self.poses, self.enabled, self.problems = [], [], []
             biggest = self.table.ranges[-1].size_in if self.table and self.table.ranges else 0
-            self._object_label.setText(f"Longest side {longest / INCH_MM:.2f} in "
-                                       f"({longest:.0f} mm): larger than {biggest:g} in, "
-                                       "no views for it.")
-            self._object_label.setStyleSheet(f"color: {BAD_TEXT};")
+            self._set_object_text("", f"Longest side {longest / INCH_MM:.2f} in "
+                                      f"({longest:.0f} mm): larger than {biggest:g} in, "
+                                      "no views for it.")
             self._range_combo.setCurrentIndex(-1)
         else:
             self._range_combo.setCurrentIndex(self.table.ranges.index(r))
@@ -455,10 +444,8 @@ class ScanPlan(QtCore.QObject):
                     "mm from its centre.")
             if self.manual_range:
                 text += " Range chosen by hand."
-            if not fits:
-                text += " The object is larger than this range's cube!"
-            self._object_label.setText(text)
-            self._object_label.setStyleSheet("" if fits else f"color: {BAD_TEXT};")
+            self._set_object_text(
+                text, "" if fits else "The object is larger than this range's cube!")
             self._draw_scene()
             self.arm.set_joints(np.zeros(6))
         self._fill_list()
@@ -625,12 +612,13 @@ class ScanPlan(QtCore.QObject):
         self._preview_button.setEnabled(not running and self.range is not None and any(self.enabled))
         self._pause_button.setEnabled(running)
         self._pause_button.setEnabled(self.previewing)
-        self._pause_button.setText("Resume" if self.previewing and self.runner.paused else "Pause")
+        resume = self.previewing and self.runner.paused
+        self._pause_button.setText(" Resume" if resume else " Pause")
+        set_icon(self._pause_button, "play" if resume else "pause")
         moving = self.previewing or self.arm.is_moving
         self._stop_button.setEnabled(moving and not locked)
         self._home_button.setEnabled(not moving and not locked)
-        for w in (self._mode_cube, self._mode_xyz, self._unit, self._edge, *self._xyz,
-                  self._range_combo, self._list):
+        for w in (self._unit, *self._xyz, self._range_combo, self._list):
             w.setEnabled(not running)
 
     # the real arm --------------------------------------------------------------------

@@ -2,7 +2,7 @@
 
 Operator software for the ME 470 robotic 3D scanner. It started as a copy of the
 team's `helios2-camera_integration` (commit 89d0ded) and adds scan planning (object
-size -> predefined views), arm control (Robot box: Run scan / Pause / Home / E-Stop) and
+size -> predefined views), arm control (Robot Control page: Run scan / Pause / Home / E-Stop) and
 the fused-cloud viewer.
 
 Software for the ME 470 robotic 3D scanner: a LUCID Helios2+ Narrow
@@ -14,7 +14,7 @@ viewpoints and merging the views into one point cloud.
 | Area | State |
 |---|---|
 | `scanner/camera` | Implemented: discovery, configuration, free-running and software-triggered acquisition, decoding to metric XYZ, saving to `.npz` + `.json` + `.ply` |
-| `scanner/ui` | Implemented: operator window (Camera / Scan plan tabs, Control / Camera settings) |
+| `scanner/ui` | Implemented: operator window (Live Feed / Scan Path views; Scan Path / Robot Control / Camera / Display pages) |
 | `scanner/robot` | Real arm: Teensy J1/J2 (`goto`, sketch v20) + Damiao CAN J3..J6; calibrated, first scans run on the real arm |
 | `scanner/calibration` | Placeholder |
 | `scanner/processing` | Placeholder |
@@ -65,7 +65,7 @@ the camera before starting this application.**
 
 ## Robot control
 
-The **Robot** box is at the bottom of the **Control** page of the side panel. The
+The robot controls are on the **Robot Control** page of the side panel. The
 **E-STOP** button sits above the side panel's pages, so it is always visible, and
 the bar at the top of the window shows whether the camera and the robot are connected.
 
@@ -75,8 +75,8 @@ J3..J6) and a suggested first test. Short version:
 
 1. Upload stepper sketch **v20** (ME470-control) with J1/J2 at the zero pose. Close the
    Arduino Serial Monitor.
-2. Start the app, set the object size, tick the views (Scan plan tab shows them).
-3. Robot box: pick the Teensy and CAN ports, **Connect**, put the arm at the zero pose,
+2. Start the app, set the object size, tick the views (Scan Path page; the Scan Path view shows them).
+3. Robot Control page: pick the Teensy and CAN ports, **Connect**, put the arm at the zero pose,
    **Run scan**. **E-STOP** / Esc stops J1/J2 and disables J3..J6 (support the arm).
 
 E-STOP is a software stop over USB: keep a hand on the power switch.
@@ -104,7 +104,7 @@ the scan sequence, E-STOP with Esc. Every parameter is in `config/robot.toml`. D
   opens the axis colours and mouse controls. Messages appear in the top bar.
 * **Capture frame** saves the next frame, with a screenshot of the window, to its
   own folder in the output folder.
-* **Camera settings** tab: whichever tuning features the connected camera
+* **Camera** page: whichever tuning features the connected camera
   exposes, in three groups. Hover over a setting for what it does. Changing one
   briefly restarts the stream.
   * *Mode and exposure*: operating mode, HDR mode, exposure, gain. While HDR is
@@ -188,7 +188,7 @@ Things to confirm on hardware, roughly in order:
 2. `python -m scanner.app list` shows the camera.
 3. `python -m scanner.app` opens it. If a feature name is rejected, the error
    lists the names the camera does accept.
-4. The **Camera settings** panel shows the real option names for this model.
+4. The **Camera** page shows the real option names for this model.
    Pick values there, then set them in `CameraSettings` for scans.
 5. Point at a flat target at a measured distance and compare with the centre
    readout to confirm units and scale.

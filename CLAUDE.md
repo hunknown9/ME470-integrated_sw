@@ -31,7 +31,7 @@ Explain steps to the user in plain words; they are not a software person.
   Teensy timing, CAN joint zero/direction/limits), `damiao_chain.py` (J3..J6 on one CAN
   chain, safe enable for every motor), `real_arm.py` (`RealArm(ArmBackend)`: J1/J2 `goto`
   + CAN targets timed to arrive together; `ScanRunner` drives it like `SimArm`).
-  `scanner/ui/robot_panel.py`: Robot box (Connect, Run scan of the ticked views, Pause,
+  `scanner/ui/robot_panel.py`: Robot Control page (Connect, Run scan of the ticked views, Pause,
   Home, Release, Finish, E-STOP). CAN joint zero/direction NOT measured yet: the app
   refuses to enable until `[hardware.Jn] zero_motor_deg` and `direction` are set.
 - `config/robot.toml`: every arm parameter (DH, limits, speeds, camera, scene, poses).
@@ -47,17 +47,27 @@ Explain steps to the user in plain words; they are not a software person.
   shown as clickable dots in the simulator. `scanner/arm/planning.py`: covering-cube edge ->
   fitted scan sphere -> chosen scan poses ("Plan views for this cube"). Developer tool
   only: the team chose predefined poses per size instead (2026-12-03).
-- Operator window (`scanner/ui/main_window.py`, 2026-12-04): top nav bar (Camera / Scan
- plan switch, Ctrl+1/2, latest message, camera and robot chips; the status bar is hidden
- and its messages go there). Main views Camera (live 3D cloud, readouts and legend float
- over it) and Scan plan; right side: E-STOP (always visible) above the pages Control
- (Object, Scan views, Robot box) and Camera settings (Display section collapsed at the
- bottom). Look: `scanner/ui/theme.py` (palette, style sheet, `role` / `variant`
- properties, bundled Inter + JetBrains Mono in `scanner/ui/assets/fonts`); keep the side
- pages' minimum width under the sidebar's (380 px). `scanner/ui/scan_plan.py`: object size
-  (cube edge or X/Y/Z, in or mm) -> size range -> the range's views from the waypoint
+- Operator window (`scanner/ui/main_window.py`, layout of 2026-12-05): black backdrop, the
+ Windows title bar coloured to match (`match_title_bar`, Windows 11; title "3D Reconstruction
+ Software", icon `assets/icons/app.png`), then two rounded "islands", each under
+ folder tabs (`TabStrip` + `tabbed_island`), nothing boxed inside an island. Left island:
+ Live Feed / Scan Path (Ctrl+1/2), beside its tabs the latest message and the camera / robot
+ status (the status bar is hidden and its messages go there), the 3D view with readouts and legend over its bottom edge.
+ Right island: pages Scan Path (Object, Scan views, Preview), Robot Control (Connection, Scan run with
+ E-STOP under the run buttons, always enabled; Messages), Camera (stream, captures,
+ settings) and Display (hide points, colour scale, 3D view). While the robot is in
+ a `MOVING_STATES` state the pages are locked to Robot Control (`_lock_pages`) so E-STOP
+ stays in sight; Esc is E-STOP from anywhere. Button icons: `theme.set_icon` (SVGs with
+ `currentColor` in `assets/icons`). Pages are flat `Section`s (fold with a click);
+ explanations sit behind `InfoButton` ("i") popups, warnings stay in the page; dropdowns are
+ `ComboBox` (compact list under the button). The live cloud is not redrawn while Scan Path
+ is shown. Look: `scanner/ui/theme.py` (black-and-grey
+ palette, style sheet, `role` / `variant` properties, bundled Inter + JetBrains Mono in
+ `scanner/ui/assets/fonts`); keep the side pages' minimum width under the sidebar's
+ (set from the width of its four tabs). `scanner/ui/scan_plan.py`: object size
+  (X/Y/Z, in or mm; the longest side counts) -> size range -> the range's views from the waypoint
   file, tick on/off (views with a problem are locked off), click to show, simulated
-  Preview / Pause / Home / Stop; the Robot box runs the ticked views on the real arm.
+  Preview / Pause / Home / Stop; the Robot Control page runs the ticked views on the real arm.
 - `scanner/arm/waypoints.py` + `config/scan_waypoints.csv`: teammate's predefined poses; the current file was regenerated 2026-12-05 by Claude in MATLAB with the measured lengths (ME470 772f9b8 + local fixes), so it matches `[dh]` / `[camera]` exactly
   (copy of ME470 `Poses.csv`, 1-11 in by 0.5, 8 views each). That file (commit 5bf19cf)
   has one row per JOINT (columns = poses) despite its header; the loader reads both.

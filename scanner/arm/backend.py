@@ -78,6 +78,7 @@ class SimArm(ArmBackend):
         self._move: JointMove | None = None
         self._t0 = 0.0
         self._timer = QtCore.QTimer(self)
+        self._timer.setTimerType(QtCore.Qt.TimerType.PreciseTimer)   # coarse timers stutter
         self._timer.setInterval(max(1, int(1000 / model.update_hz)))
         self._timer.timeout.connect(self._tick)
 
