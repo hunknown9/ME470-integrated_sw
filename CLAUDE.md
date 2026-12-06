@@ -56,7 +56,7 @@ Explain steps to the user in plain words; they are not a software person.
   (cube edge or X/Y/Z, in or mm) -> size range -> the range's views from the waypoint
   file, tick on/off (views with a problem are locked off), click to show, simulated
   Preview / Pause / Home / Stop; the Robot box runs the ticked views on the real arm.
-- `scanner/arm/waypoints.py` + `config/scan_waypoints.csv`: teammate's predefined poses
+- `scanner/arm/waypoints.py` + `config/scan_waypoints.csv`: teammate's predefined poses (FK.m lengths); the app reads `config/scan_waypoints_measured.csv`, made from it by `tools/regen_waypoints.py` for the measured `[dh]` (rerun after a new teammate file or a `[dh]` change)
   (copy of ME470 `Poses.csv`, 1-11 in by 0.5, 8 views each). That file (commit 5bf19cf)
   has one row per JOINT (columns = poses) despite its header; the loader reads both.
   Range "5.5" = longest side over 5 and up to 5.5 in. Object placement for the file:

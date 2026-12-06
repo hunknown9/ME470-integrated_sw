@@ -48,18 +48,33 @@ def test_size_ranges_pick_the_smallest_cube_that_holds_the_object():
 
 
 def test_the_file_poses_aim_the_camera_at_the_cube_centre():
-    """The teammate's poses, with the config's DH and camera mount, put the camera on the
-    scan sphere looking at the cube centre (checks the file and the model agree)."""
+    """The teammate's poses, with the geometry of their FK.m (commit 5bf19cf), put the camera
+    on the scan sphere looking at the cube centre (checks the file is read correctly). The
+    config now holds the lengths measured on the real arm, which differ from FK.m."""
+    from dataclasses import replace
+    from scanner.arm.model import camera_mount
     m = load_model()
-    t = load_waypoints(m.waypoint_file)
+    m = replace(m, a=np.array([74.048, 616.0, 0, 0, 0, 0]), d=np.array([154.375, 0, 0, 184.0, 0, 138.0]),
+                T_flange_cam=camera_mount([1, 0, 0], [0, 0, 1], [40.25, 0, 0]))
+    _check_aim(m, load_waypoints(m.waypoint_file.parent / "scan_waypoints.csv"))
+
+
+def test_the_measured_poses_aim_the_camera_at_the_cube_centre():
+    """tools/regen_waypoints.py output, with the config's measured geometry."""
+    m = load_model()
+    assert m.waypoint_file.name == "scan_waypoints_measured.csv"
+    _check_aim(m, load_waypoints(m.waypoint_file), tol_mm=1.0)
+
+
+def _check_aim(m, t, tol_mm=0.5):
     for r in t.ranges:
         s = scene_for_range(m, r)
         assert s.scan_radius == pytest.approx(r.edge_mm + 500.0)
         for q in t.poses[r.size_in]:
             T = camera_pose(s, q)
             v = s.scan_center - T[:3, 3]
-            assert np.linalg.norm(v) == pytest.approx(s.scan_radius, abs=0.5)
-            assert np.degrees(np.arccos(T[:3, 2] @ v / np.linalg.norm(v))) < 0.1
+            assert np.linalg.norm(v) == pytest.approx(s.scan_radius, abs=tol_mm)
+            assert np.degrees(np.arccos(np.clip(T[:3, 2] @ v / np.linalg.norm(v), -1, 1))) < 0.1
 
 
 def _app():
@@ -238,7 +253,7 @@ def test_views_with_a_problem_cannot_be_ticked():
         plan.shutdown()
 
 
-def test_j2_up_to_80_makes_every_4_5_and_5_in_view_usable():
+def test_every_4_5_and_5_in_view_is_usable():
     app = _app()
     from scanner.ui.scan_plan import ScanPlan
 

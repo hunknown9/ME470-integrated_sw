@@ -24,8 +24,12 @@ selected size range. Then (`RealArm._execute`):
 1. Time T = the longest of: the Teensy's J1/J2 move at full speed (predicted from the
    sketch's ramp, `Hardware.teensy_move_s`), each CAN joint's change at its `[joints]`
    speed limit, and the planned synchronised move.
-2. The Teensy gets `goto` with the speed that makes its move last about T; each CAN motor
-   gets its target with the speed that makes it last T. All six start together and
+2. The Teensy gets `goto` with the speed that makes its move last about T. The CAN motors are
+   **streamed** (since 2026-12-04, to stop the judder at the end of moves): every 20 ms each
+   gets the position it should have on a smooth profile lasting T (speed rising and falling
+   along half a cosine over 0.3..1 s, so acceleration never jumps), with a speed limit a
+   little above the profile's. The motors' own POS_VEL ramp (ACC/DEC 2 rad/s^2) only follows
+   these small steps. A motor more than 15 motor deg off the profile stops everything. All six start together and
    arrive about together (the Teensy ramps, the Damiao motors run at constant speed, so
    the path is close to, not exactly, the straight joint-space line that was checked).
 3. The move ends when the Teensy prints `done` and every CAN motor has arrived. A Teensy
@@ -59,7 +63,28 @@ From the J3 incident of 2026-11-14 (ME470-control `docs/progress.md`), for every
 While enabled, a motor more than 1 deg past its joint or motor limit, 10 deg outside its
 planned range, or reporting a fault disables every motor.
 
-## Calibration needed before the first run (not done yet)
+## Calibration (done 2026-12-04)
+
+Measured with the motors disabled (`damiao_info.py`), arm at the zero pose with the camera
+facing **away** from the object (the teammate's poses assume that, see below):
+
+| Joint | zero_motor_deg | direction | how + was checked (on the first zero readings) |
+|---|---|---|---|
+| J3 | -124.62 | +1 | forearm tilted towards the object: -122.69 -> -104.68 |
+| J4 | +136.62 | +1 | counter-clockwise from above: +138.12 -> +160.81 |
+| J5 | +64.20 | +1 | wrist bent towards the object: +64.29 -> +100.20 |
+| J6 | +20.43 | +1 | counter-clockwise from above: +20.43 -> +49.39 |
+
+Zeros re-read after the user set the zero pose precisely (table values). Confirmed by motion the same day: `tools/check_directions.py` moved each joint +10 deg and
+back; all four turned the expected way (user).
+
+The motors' own limits are folded into the joint limits used for planning
+(`Hardware.limit_model`): J5 can only reach +94.15 deg (its stop), so views needing J5 = 95
+(4.5 / 5 in views 7 and 8) are locked off. Camera direction: the model (teammate's FK.m)
+has the camera on +x6, which at the zero pose looks away from the object; J6's zero was
+taken that way so the teammate's poses apply unchanged.
+
+To redo it, or for a new joint:
 
 Each CAN joint needs in `config/robot.toml`:
 
@@ -87,5 +112,11 @@ J4 and J6 have no measured motor limits yet (`motor_min_deg` / `motor_max_deg`);
 
 - Speeds: `[joints] max_speed_deg_s` (J3..J6 at 20 deg/s) and the sketch's 10 deg/s.
   Lower them for the first runs if wanted.
-- Size range 4.5 or 5 in: all 8 views pass the checks with the current limits.
+- Link lengths measured on the real arm (2026-12-04, `[dh]`): d1 184.375 (table to J2 axis),
+  a1 57.7875, d4 242.6, d6 166.5 (J5 axis to the lens centre height), camera lens 39.25 mm from
+  the J6 axis. The teammate's poses were computed with FK.m's lengths (camera up to ~7 deg off
+  and 3-10 cm away on the real arm), so the app now reads `config/scan_waypoints_measured.csv`
+  from `tools/regen_waypoints.py`: same camera pose per view (or, where that fails the checks,
+  same camera position with the image turned), joint angles for the measured lengths. All 8
+  views of 4.5 and 5 in pass; J5 stays below 92 deg there.
 - Tick one view first, Run scan, hand on the power switch; then more views.

@@ -302,12 +302,21 @@ class MainWindow(QtWidgets.QMainWindow):
         self._message_label.setText(text)
         self._message_label.setToolTip(text)
 
+    def _get_hardware(self):
+        if self._hardware is None:
+            self._hardware = load_hardware(self._arm_config)
+        return self._hardware
+
+    def _limited_model(self):
+        """The arm model with the CAN motors' own limits folded into the joint limits."""
+        return self._get_hardware().limit_model(load_model(self._arm_config))
+
     def _build_scan_plan(self) -> QtWidgets.QWidget:
         self.scan_plan = None
         try:
             from .scan_plan import ScanPlan
 
-            self.scan_plan = ScanPlan(load_model(self._arm_config), self)
+            self.scan_plan = ScanPlan(self._limited_model(), self)
         except Exception as exc:
             log.warning("Scan plan unavailable: %s", exc)
             placeholder = QtWidgets.QLabel(f"Scan plan unavailable: {exc}")
@@ -370,7 +379,7 @@ class MainWindow(QtWidgets.QMainWindow):
         layout.setContentsMargins(12, 12, 4, 0)
         layout.setSpacing(10)
 
-        self._robot_panel = RobotPanel(load_model(self._arm_config), self._hardware or load_hardware(self._arm_config),
+        self._robot_panel = RobotPanel(self._limited_model(), self._get_hardware(),
                                        self.scan_plan, teensy_port=self._robot_port,
                                        teensy_opener=self._serial_opener, **self._can_args)
         caption = set_role(QtWidgets.QLabel("Runs the views ticked in Scan views on the real arm "

@@ -3,24 +3,26 @@
 # Frames: base frame = DH frame 0 (z up through J1, x towards the object at J1 = 0).
 
 [dh]
-# Standard DH from the teammate's FK.m / Sphere_MultiPose.m (github.com/alannaping/ME470,
-# commit 5bf19cf, 2026-12-04), converted from metres. d1 = 141.675 link offset + 12.7 pegboard.
-# d6 changed 141 -> 138 in that commit (was 141 in CRS_FK.m, 7f8a7b5).
-# Zero pose (all joints 0): arm straight up, flange at about (74, 0, 1095).
-# (CAD values measured by the user 2026-11-11, not used yet: d1 128.899, d4 180.925, d6 96.)
-a = [74.048, 616.0, 0.0, 0.0, 0.0, 0.0]
+# Standard DH, frame layout from the teammate's FK.m / Sphere_MultiPose.m (github.com/alannaping/ME470,
+# commit 5bf19cf). Lengths measured on the real arm by the user (2026-12-04), replacing FK.m's
+# a1 74.048, d1 154.375, d4 184, d6 138:
+#   d1 = 171.675 (pegboard top to J2 axis) + 12.7 pegboard = 184.375 from the table the object stands on
+#   a1 = 57.7875 (J1 axis to J2 axis), a2 = 616 (J2 axis to J3 axis), d4 = 242.6 (J3 axis to J5 axis)
+#   d6 = 134.5 (J5 axis to J6 output face) + 32 (face to lens centre height) = 166.5, along the J6 axis
+# Zero pose (all joints 0): arm straight up.
+a = [57.7875, 616.0, 0.0, 0.0, 0.0, 0.0]
 alpha_deg = [-90.0, 0.0, -90.0, 90.0, -90.0, 0.0]
-d = [154.375, 0.0, 0.0, 184.0, 0.0, 138.0]
+d = [184.375, 0.0, 0.0, 242.6, 0.0, 166.5]
 theta_offset_deg = [0.0, -90.0, -90.0, 0.0, 0.0, 0.0]   # joint angle 0 = DH theta + offset
 
 [joints]
 names = ["J1", "J2", "J3", "J4", "J5", "J6"]
-# Limits (user, 2026-11-23; J2 max 65 -> 80 on 2026-12-04, user). J2 +: tilts towards the object.
+# Limits (user, 2026-11-23; J2 max 65 -> 80 and J4 +-170 -> +-180 on 2026-12-04, user). J2 +: tilts towards the object.
 # J3 / J5 +-95 until measured.
 # J1: IK needs about -14..+44 over the scan sphere. J4 / J6: cable limits; IK needs J4 down to
 # about -161, J6 down to about -127.
-min_deg = [-45.0, -65.0, -95.0, -170.0, -95.0, -180.0]
-max_deg = [45.0, 80.0, 95.0, 170.0, 95.0, 180.0]
+min_deg = [-45.0, -65.0, -95.0, -180.0, -95.0, -180.0]
+max_deg = [45.0, 80.0, 95.0, 180.0, 95.0, 180.0]
 # Speed and acceleration limits at the joint. J1/J2 as in the stepper sketch (10 deg/s).
 max_speed_deg_s = [10.0, 10.0, 20.0, 20.0, 20.0, 20.0]
 max_accel_deg_s2 = [20.0, 20.0, 40.0, 40.0, 40.0, 40.0]
@@ -32,7 +34,7 @@ max_accel_deg_s2 = [20.0, 20.0, 40.0, 40.0, 40.0, 40.0]
 view_axis_in_flange = [1.0, 0.0, 0.0]
 # Camera "up" in the image (-y of the OpenCV camera frame) expressed in frame 6.
 up_axis_in_flange = [0.0, 0.0, 1.0]
-offset_in_flange_mm = [40.25, 0.0, 0.0]  # lens point from the flange origin, frame 6 (FK.m cam_offset 0.04025 m)
+offset_in_flange_mm = [39.25, 0.0, 0.0]  # lens front from the J6 axis, along the view (user 2026-12-04; FK.m had 40.25)
 fov_deg = [31.0, 24.0]
 working_distance_mm = 800.0             # drawn length of the view cone (reaches the object centre for 11 in)
 
@@ -102,7 +104,8 @@ teensy_max_speed_deg_s = 10.0               # kSpeedDegPerSec
 #     motor = zero_motor_deg + direction * motor_per_joint * joint angle
 # zero_motor_deg: the encoder reading with the arm at the zero pose (all joints 0, arm straight up).
 # direction: +1 if the encoder angle grows when the joint turns in its + direction, -1 if it shrinks.
-# NOT MEASURED YET (user will measure, 2026-12-04): a joint without zero_motor_deg and direction
+# zero_motor_deg and direction measured 2026-12-04 (user + Claude, read-only); directions confirmed
+# the same day with tools/check_directions.py (each joint +10 deg turned the expected way, user). A joint without them
 # cannot be enabled; the Robot box shows the raw encoder angles to measure them.
 # motor_min_deg / motor_max_deg: the motor's own position limits (5 deg inside the stops); the
 # motor is disabled 1 deg past them. Leave out when not measured (J4, J6).
@@ -111,8 +114,8 @@ motor_id = 0x01
 feedback_id = 0x11
 model = "4340P"
 motor_per_joint = 0.7916666667   # belt: joint = motor x 24/19
-# zero_motor_deg = -123.0         # before the belt tensioner (2026-11-14): re-measure
-# direction = 1
+zero_motor_deg = -124.62  # re-read 2026-12-04 at the zero pose set by the user after the first scan test (camera facing away from the object; damiao_info.py, disabled)
+direction = 1   # 2026-12-04: forearm tilted towards the object by hand (+), encoder -122.69 -> -104.68
 motor_min_deg = -208.7
 motor_max_deg = -39.0
 
@@ -121,20 +124,28 @@ motor_id = 0x02
 feedback_id = 0x12
 model = "4310"
 motor_per_joint = 1.0
+zero_motor_deg = 136.62  # re-read 2026-12-04 at the zero pose set by the user after the first scan test (camera facing away from the object; damiao_info.py, disabled)
+direction = 1   # 2026-12-04: turned + by hand (counter-clockwise from above), encoder +138.12 -> +160.81
 
 [hardware.J5]
 motor_id = 0x03
 feedback_id = 0x13
 model = "4310"
 motor_per_joint = 1.0
+zero_motor_deg = 64.20  # re-read 2026-12-04 at the zero pose set by the user after the first scan test (camera facing away from the object; damiao_info.py, disabled)
+direction = 1   # 2026-12-04: wrist bent towards the object by hand (+), encoder +64.29 -> +100.20
 motor_min_deg = -30.86
-motor_max_deg = 158.44
+motor_max_deg = 159.5    # TEMPORARY (user, 2026-12-04, first control test): 158.44 -> 159.5 so the
+                         # teammate's J5 = +95 views pass; 3.9 deg inside the stop at 163.44.
+                         # Put back 158.44 after the test / once poses are regenerated.
 
 [hardware.J6]
 motor_id = 0x04
 feedback_id = 0x14
 model = "4310"
 motor_per_joint = 1.0
+zero_motor_deg = 20.43  # re-read 2026-12-04 at the zero pose set by the user after the first scan test (camera facing away from the object; damiao_info.py, disabled)
+direction = 1   # 2026-12-04: turned + by hand (counter-clockwise from above), encoder +20.43 -> +49.39
 
 [waypoints]
 # Predefined scan poses per object size (joint angles, deg), made by the teammate's
@@ -142,7 +153,11 @@ motor_per_joint = 1.0
 # 5bf19cf has one row per joint instead (columns = poses), which is read as well.
 # Size ranges: the row "size 1.5" serves objects whose longest side is over 1 and up to 1.5 in.
 # Copy a new file from ../ME470/ME470 Control Math/Poses.csv when the teammate updates it.
-file = "config/scan_waypoints.csv"
+# The app reads the measured-geometry copy: tools/regen_waypoints.py recomputes the teammate's
+# poses (config/scan_waypoints.csv, unchanged) for the [dh] / [camera] lengths measured on the real
+# arm, keeping each view's camera pose. Rerun it after copying a new teammate file or changing [dh].
+file = "config/scan_waypoints_measured.csv"
+teammate_file = "config/scan_waypoints.csv"
 # Object placement the file was computed for (Sphere_MultiPose.m): cube of the range's size
 # on the table, centre at (object_x, object_y), camera on a sphere of radius edge + standoff
 # about the cube centre (obj_dist = 1 m, distance = 0.5 m).

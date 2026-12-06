@@ -10,6 +10,11 @@ Generalises the J3 servo link (rules from the J3 incident of 2026-11-14, ME470-c
 * Every target must lie inside the joint limits (config ``[joints]``) and the motor's own
   limits (``[hardware.Jn]``, where measured). A motor more than 1 deg past one, leaving
   its planned range by 10 deg, or reporting a fault disables every motor.
+* A move is streamed: every 20 ms each motor gets the position it should have reached on
+  a smooth profile (``smooth_s``: cosine-shaped acceleration and deceleration, so the
+  acceleration never jumps), with a speed limit a little above the profile's speed. The
+  motors' own POS_VEL ramp then only follows small steps, instead of shaping the whole
+  move (which made the end of each move judder, 2026-12-04).
 * While disabled the link only reads the encoders (for the Robot box readout, and for
   measuring each joint's zero and direction).
 
@@ -44,6 +49,15 @@ VLIM_MIN_RAD_S = 0.02
 VLIM_MAX_RAD_S = 1.0
 HOLD_VLIM_RAD_S = 0.2
 
+# Streaming profile: acceleration and deceleration each take this share of the move, kept
+# between the two times below (the Teensy's own J1/J2 ramp is about 0.5..1 s).
+ACCEL_SHARE = 0.2
+ACCEL_MIN_S = 0.3
+ACCEL_MAX_S = 1.0
+STREAM_VLIM_FACTOR = 1.5          # speed limit sent = profile peak speed x this + the extra below
+STREAM_VLIM_EXTRA_RAD_S = 0.05
+TRACKING_MAX_DEG = 15.0           # motor degrees behind / ahead of the profile: stop
+
 RID_CTRL_MODE = 10
 MODE_MIT = 1
 MODE_POS_VEL = 2
@@ -60,6 +74,37 @@ STATUS_NAMES = {0x0: "disabled", 0x1: "enabled", 0x8: "FAULT over-voltage", 0x9:
 
 class ChainError(RuntimeError):
     pass
+
+
+def accel_time(duration_s: float) -> float:
+    """Acceleration (and deceleration) time of a streamed move of ``duration_s``."""
+    return min(duration_s / 2.0, max(ACCEL_MIN_S, min(ACCEL_MAX_S, ACCEL_SHARE * duration_s)))
+
+
+def smooth_s(t: float, duration_s: float) -> float:
+    """Share 0..1 of a move done at time ``t``: speed rises along half a cosine over the
+    acceleration time, stays constant, and falls the same way. Position, speed and
+    acceleration are continuous; the speed is 0 at both ends."""
+    T = duration_s
+    if T <= 0 or t >= T:
+        return 1.0
+    if t <= 0:
+        return 0.0
+    ta = accel_time(T)
+    v = 1.0 / (T - ta)                       # cruise speed (share per second)
+
+    def ramp(x: float) -> float:             # distance covered x seconds into the ramp
+        return v * (x / 2.0 - ta / (2.0 * math.pi) * math.sin(math.pi * x / ta))
+    if t < ta:
+        return ramp(t)
+    if t <= T - ta:
+        return v * ta / 2.0 + v * (t - ta)
+    return 1.0 - ramp(T - t)
+
+
+def peak_share_speed(duration_s: float) -> float:
+    """Highest speed of ``smooth_s`` (share per second)."""
+    return 1.0 / (duration_s - accel_time(duration_s)) if duration_s > 0 else math.inf
 
 
 def open_damiao_chain(port: str, joints: list[DamiaoJoint]):
@@ -117,6 +162,9 @@ class DamiaoChain(QtCore.QThread):
         self._target: dict[str, float] = {}      # motor rad
         self._vlim: dict[str, float] = {}
         self._from: dict[str, float] = {}
+        self._goal: dict[str, float] = {}         # final motor target of the move
+        self._t0 = 0.0
+        self._T = 0.0
         self._moving = False
         self.readings: dict[str, MotorReading] = {}
         self._raw: dict[str, Any] = {}
@@ -181,13 +229,19 @@ class DamiaoChain(QtCore.QThread):
             self.failed.emit(f"CAN chain error: {exc}")
         finally:
             self._disable_all("closing")
-            try:
-                close = getattr(self._ctrl, "close", None)
-                if close:
-                    close()
-            except Exception:
-                log.exception("Closing the CAN board failed")
+            self._close_board()
             self.connection_changed.emit(False)
+
+    def _close_board(self) -> None:
+        """Release the serial port as motorbridge's own ``with`` block does: shutdown, then close
+        (close alone left the port busy for the next connection)."""
+        for step in ("shutdown", "close"):
+            try:
+                fn = getattr(self._ctrl, step, None)
+                if fn:
+                    fn()
+            except Exception:
+                log.exception("CAN board %s failed", step)
 
     def _run_commands(self) -> None:
         while True:
@@ -346,13 +400,16 @@ class DamiaoChain(QtCore.QThread):
             motor = j.to_motor_rad(joint)
             self._check_motor_limits(name, motor)
             plan[name] = motor
+        peak = peak_share_speed(duration_s)
         for name, motor in plan.items():
             now = self._raw[name].pos if name in self._raw else self._target[name]
-            dist = abs(motor - now)
-            vlim = dist / duration_s if duration_s > 0 else VLIM_MAX_RAD_S
+            vlim = abs(motor - now) * peak * STREAM_VLIM_FACTOR + STREAM_VLIM_EXTRA_RAD_S
             self._from[name] = now
-            self._target[name] = motor
+            self._goal[name] = motor
+            self._target[name] = now                  # streamed from here (see _control_step)
             self._vlim[name] = max(VLIM_MIN_RAD_S, min(VLIM_MAX_RAD_S, vlim))
+        self._t0 = time.monotonic()
+        self._T = max(0.0, duration_s)
         self._moving = True
         log.info("CAN move %.2f s: %s", duration_s,
                  ", ".join(f"{n} {math.degrees(t):+.1f}" for n, t in targets.items()))
@@ -363,9 +420,15 @@ class DamiaoChain(QtCore.QThread):
         for name in self._target:
             now = self._raw[name].pos if name in self._raw else self._target[name]
             self._target[name], self._from[name], self._vlim[name] = now, now, HOLD_VLIM_RAD_S
+            self._goal[name] = now
         self._moving = False
 
     def _control_step(self) -> None:
+        if self._moving:                              # next point of the streamed profile
+            share = smooth_s(time.monotonic() - self._t0, self._T)
+            for name in self._goal:
+                self._target[name] = self._from[name] + (self._goal[name] - self._from[name]) * share
+        streaming = self._moving and time.monotonic() - self._t0 < self._T
         for name, m in self._motors.items():
             if name in self._target:
                 m.send_pos_vel(self._target[name], self._vlim[name])
@@ -379,13 +442,17 @@ class DamiaoChain(QtCore.QThread):
             self._check_motor_limits(name, raw.pos, LIMIT_OVERSHOOT_DEG)
             self._check_joint_limits(name, self.joints[name].to_joint_rad(raw.pos), LIMIT_OVERSHOOT_DEG)
             if self._moving:
+                goal = self._goal.get(name, self._target[name])
                 margin = math.radians(RUNAWAY_MARGIN_DEG)
-                lo = min(self._from[name], self._target[name]) - margin
-                hi = max(self._from[name], self._target[name]) + margin
+                lo = min(self._from[name], goal) - margin
+                hi = max(self._from[name], goal) + margin
                 if not lo <= raw.pos <= hi:
                     raise ChainError(f"{name} left its planned range ({math.degrees(raw.pos):.1f} motor "
                                      "deg); every motor disabled.")
-                if (abs(raw.pos - self._target[name]) >= math.radians(ARRIVED_TOLERANCE_DEG)
+                if abs(raw.pos - self._target[name]) > math.radians(TRACKING_MAX_DEG):
+                    raise ChainError(f"{name} is {math.degrees(abs(raw.pos - self._target[name])):.1f} motor "
+                                     "deg off its planned path; every motor disabled.")
+                if (streaming or abs(raw.pos - goal) >= math.radians(ARRIVED_TOLERANCE_DEG)
                         or abs(raw.vel) >= ARRIVED_VEL_RAD_S):
                     done = False
         if self._moving and done and len(raws) == len(self._motors):
@@ -404,5 +471,6 @@ class DamiaoChain(QtCore.QThread):
         self._moving = False
         self._target.clear()
         self._vlim.clear()
+        self._goal.clear()
         log.info("CAN motors disabled (%s)", why)
         self.disabled.emit(why)

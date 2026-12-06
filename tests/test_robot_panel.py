@@ -20,7 +20,7 @@ from scanner.arm.waypoints import INCH_MM  # noqa: E402
 from scanner.camera import SimulatedCamera  # noqa: E402
 from scanner.robot.hardware import load_hardware  # noqa: E402
 from scanner.ui.main_window import MainWindow  # noqa: E402
-from test_real_arm import ZEROS, calibrated  # noqa: E402
+from test_real_arm import ZEROS, calibrated, uncalibrated  # noqa: E402
 
 
 def wait_until(app, condition, timeout_s=20.0):
@@ -57,7 +57,7 @@ def connect(app, panel):
 
 
 def test_uncalibrated_joints_block_the_run(tmp_path):
-    app, window, panel, teensy, motors = make_window(tmp_path, hardware=load_hardware())
+    app, window, panel, teensy, motors = make_window(tmp_path, hardware=uncalibrated())
     try:
         connect(app, panel)
         assert "Not calibrated yet" in panel._status_label.text()
@@ -65,7 +65,7 @@ def test_uncalibrated_joints_block_the_run(tmp_path):
         assert "J3 motor -123.0 (not calibrated)" in panel._joints_label.text()
         panel._run_button.click()
         wait_until(app, lambda: panel.state == "connected")
-        assert "zero_motor_deg" in panel._status_label.text()
+        assert "not set in [hardware" in panel._status_label.text()
         assert not any(m.enabled for m in motors.values()) and not teensy.gotos
     finally:
         window.close()
@@ -97,7 +97,7 @@ def test_pause_then_resume(tmp_path):
     try:
         plan = window.scan_plan
         for k in range(len(plan.poses)):
-            plan.set_enabled(k, k in (0, 1))
+            plan.set_enabled(k, k in (0, 2))       # 4.5 in views 1 and 3 (2 is locked)
         connect(app, panel)
         panel._run_button.click()
         wait_until(app, lambda: panel.state == "scanning", 15)

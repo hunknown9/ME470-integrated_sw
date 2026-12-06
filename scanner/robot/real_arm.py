@@ -7,7 +7,7 @@ One move (``move_to``, checked first along its whole path by ``ArmBackend``):
    the sketch's ramp), each CAN joint's change at its ``[joints]`` speed limit, and the
    planned synchronised move.
 2. The Teensy gets ``goto J1 J2 speed`` with the speed that makes its move last about T;
-   each CAN motor gets its target with the speed that makes it last T. So all six
+   each CAN motor follows a smooth profile lasting T, streamed every 20 ms (damiao_chain). So all six
    joints start together and arrive about together.
 3. The move ends when the Teensy prints ``done`` and every CAN motor has arrived. A
    Teensy refusal, a CAN fault, or no arrival within T + ``MOVE_TIMEOUT_MARGIN_S``
@@ -27,12 +27,16 @@ from PySide6 import QtCore
 
 from ..arm.backend import ArmBackend, MoveRefused
 from ..arm.model import ArmModel
-from ..arm.trajectory import JointMove
-from .damiao_chain import DamiaoChain, _modes, open_damiao_chain
+from ..arm.trajectory import JointMove, plan_move
+from .damiao_chain import ACCEL_MAX_S, DamiaoChain, _modes, open_damiao_chain
 from .hardware import Hardware
 from .teensy import CMD_POSITION, CMD_STOP, TeensyEvent, TeensyLink, goto_command, open_serial
 
 MOVE_TIMEOUT_MARGIN_S = 5.0
+# A joint parked at a limit (a view at exactly +95, say) reads a little past it: the motors count
+# as arrived within 0.5 motor deg. A move starting from there is checked from the limit itself
+# when the joint is past it by at most this much (the CAN chain itself tolerates 1 deg).
+START_SLACK_DEG = 1.0
 NEEDED_SKETCH = 19     # stepper_bench_test.ino v19: goto
 HELP = "help"          # any unknown command: the sketch prints its help, first line has the version
 UPDATE_MS = 50
@@ -62,6 +66,7 @@ class RealArm(ArmBackend):
         self._j12 = np.zeros(2)                 # rad, last J1/J2 the Teensy reported
         self._j12_known = False
         self.teensy_version = ""
+        self._closing: list = []                # links that did not finish closing in time
         self.ready = False
         self._move: JointMove | None = None
         self._t0 = 0.0
@@ -80,6 +85,12 @@ class RealArm(ArmBackend):
     def connect_ports(self, teensy_port: str, can_port: str, teensy_opener=open_serial,
                       chain_opener=open_damiao_chain, chain_modes=_modes) -> None:
         self.disconnect_ports()
+        self._closing = [link for link in self._closing if link.isRunning()]
+        if self._closing:
+            self.failed.emit("The previous connection is still closing its ports. Wait a few "
+                             "seconds and press Connect again (or restart the app).")
+            self.connection_changed.emit(False)
+            return
         limits = {n: (self.model.q_min[j.index], self.model.q_max[j.index])
                   for n, j in self.hw.joints.items()}
         self.teensy = TeensyLink(teensy_port, teensy_opener, self)
@@ -96,13 +107,14 @@ class RealArm(ArmBackend):
         self.teensy.start()
         self.chain.start()
 
-    def disconnect_ports(self, timeout_ms: int = 3000) -> None:
+    def disconnect_ports(self, timeout_ms: int = 5000) -> None:
         if self.is_moving:
             self.emergency_stop()
         for link in (self.chain, self.teensy):
             if link is not None:
                 link.shutdown()
-                link.wait(timeout_ms)
+                if not link.wait(timeout_ms):
+                    self._closing.append(link)      # still closing its port: keep track of it
         self.teensy = self.chain = None
         self._teensy_up = self._chain_up = False
         self._set_ready(False)
@@ -195,6 +207,17 @@ class RealArm(ArmBackend):
 
     # moves -----------------------------------------------------------------------------
 
+    def plan(self, q_target) -> JointMove:
+        """As ``ArmBackend.plan``, from the measured joints, but a joint up to START_SLACK_DEG
+        past a limit (parked at a view on the limit) starts from the limit, so the path check
+        does not refuse the way out."""
+        q0 = self.joints()
+        slack = math.radians(START_SLACK_DEG)
+        lo, hi = self.model.q_min, self.model.q_max
+        q0 = np.where((q0 > hi) & (q0 <= hi + slack), hi, q0)
+        q0 = np.where((q0 < lo) & (q0 >= lo - slack), lo, q0)
+        return plan_move(q0, np.asarray(q_target, float), self.model.v_max, self.model.a_max)
+
     def move_to(self, q_target) -> JointMove:
         if not self.connected:
             raise MoveRefused(["the robot is not connected"])
@@ -206,7 +229,8 @@ class RealArm(ArmBackend):
         d = np.degrees(np.asarray(q1, float) - np.asarray(q0, float))
         t = [planned_s, self.hw.teensy_move_s(d[:2])]
         for j in self.hw.joints.values():
-            t.append(abs(d[j.index]) / math.degrees(self.model.v_max[j.index]))
+            if abs(d[j.index]) > 1e-6:          # streamed profile: its PEAK speed within the limit
+                t.append(abs(d[j.index]) / math.degrees(self.model.v_max[j.index]) + ACCEL_MAX_S)
         return max(t)
 
     def _execute(self, move: JointMove) -> None:

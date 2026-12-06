@@ -12,10 +12,10 @@ from __future__ import annotations
 
 import math
 import tomllib
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from ..arm.model import DEFAULT_CONFIG
+from ..arm.model import DEFAULT_CONFIG, ArmModel
 from .teensy import DIR_SETUP_S, move_duration_s
 
 DAMIAO_JOINTS = ("J3", "J4", "J5", "J6")
@@ -68,6 +68,20 @@ class Hardware:
 
     def uncalibrated(self) -> list[str]:
         return [j.missing() for j in self.joints.values() if not j.calibrated]
+
+    def limit_model(self, model: ArmModel) -> ArmModel:
+        """``model`` with each calibrated CAN joint's limits narrowed to what its motor's own
+        limits allow, so planning (locked views, path checks) never asks for an angle the
+        motor would refuse in the middle of a scan."""
+        q_min, q_max = model.q_min.copy(), model.q_max.copy()
+        for j in self.joints.values():
+            lim = j.motor_limits_rad()
+            if lim is None or not j.calibrated:
+                continue
+            lo, hi = sorted(j.to_joint_rad(x) for x in lim)
+            q_min[j.index] = max(q_min[j.index], lo)
+            q_max[j.index] = min(q_max[j.index], hi)
+        return replace(model, q_min=q_min, q_max=q_max)
 
     # Teensy timing (mirrors moveTo() in the sketch) -----------------------------------
 
