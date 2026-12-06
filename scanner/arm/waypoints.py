@@ -1,6 +1,6 @@
 """Predefined scan poses per object size, read from the teammate's pose file.
 
-The file (``config/scan_waypoints.csv``, made by ``MultiPose_CSV.m``) lists joint angles in
+The file (``config/scan_waypoints_<set>.csv``, made by ``MultiPose_CSV.m``) lists joint angles in
 degrees for cube sizes 1, 1.5, ... 11 in. The pose set of size ``s`` serves every object
 whose longest side is over the previous size and at most ``s``: an object of 5.2 in uses the
 5.5 in poses.

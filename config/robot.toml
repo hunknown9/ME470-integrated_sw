@@ -32,8 +32,20 @@ max_accel_deg_s2 = [20.0, 20.0, 40.0, 40.0, 40.0, 40.0]
 # Viewing direction in the flange frame (frame 6): +x6, as in the teammate's FK.m (cam_axis
 # [1;0;0], commit 5bf19cf). Before 2026-12-04 this was -x6 (Claude's reading of the zero pose).
 view_axis_in_flange = [1.0, 0.0, 0.0]
-# Camera "up" in the image (-y of the OpenCV camera frame) expressed in frame 6.
-up_axis_in_flange = [0.0, 0.0, 1.0]
+# Camera "up" in the image (-y of the OpenCV camera frame) expressed in frame 6: the camera's turn
+# about its view axis. Scan Path draws the camera axes seen facing the lens: X red = out of the lens,
+# Y green = right, Z blue = up (camera top).
+# At the zero pose (arm straight up, camera looking away from the object, towards -x of the base),
+# seen from behind the camera (standing on the object side, looking at the robot):
+#   [0, 0, 1]   image up = ceiling (not turned)
+#   [0, 1, 0]   image up = your LEFT  (base -y): camera turned 90 deg
+#   [0, -1, 0]  image up = your RIGHT (base +y): camera turned 90 deg the other way
+#   [0, 0, -1]  image up = floor (upside down)
+# User 2026-12-06: seen from the object looking at the robot (= from behind the camera at the zero
+# pose), the camera is turned 90 deg counter-clockwise: image up = your left = base -y = +y6.
+# Check once in the Live Feed (its axes are the Helios data frame: X right, Y down, Z forward):
+# a hand held above the camera (ceiling side) appears along +X (red).
+up_axis_in_flange = [0.0, 1.0, 0.0]
 offset_in_flange_mm = [39.25, 0.0, 0.0]  # lens front from the J6 axis, along the view (user 2026-12-04; FK.m had 40.25)
 fov_deg = [31.0, 24.0]
 working_distance_mm = 800.0             # drawn length of the view cone (reaches the object centre for 11 in)
@@ -152,20 +164,28 @@ direction = 1   # 2026-12-04: turned + by hand (counter-clockwise from above), e
 # MultiPose_CSV.m. Columns: size_in, pose, q1..q6 (one row per pose); the file of commit
 # 5bf19cf has one row per joint instead (columns = poses), which is read as well.
 # Size ranges: the row "size 1.5" serves objects whose longest side is over 1 and up to 1.5 in.
-# Copy a new file from ../ME470/ME470 Control Math/Poses.csv when the teammate updates it.
-# Current file: Poses.csv regenerated 2026-12-05 (Claude, MATLAB MultiPose_CSV.m) from the
-# teammate's ME470 772f9b8 plus local fixes (measured d1/d4/d6, J1 +-90, camera +x6), so it
-# matches [dh] / [camera] here exactly.
-file = "config/scan_waypoints.csv"
-# Object placement the file was computed for (Sphere_MultiPose.m): cube of the range's size
-# on the table, centre at (object_x, object_y), camera on a sphere of radius edge + standoff
-# about the cube centre (obj_dist = 1 m, distance = 0.5 m).
-object_x_mm = 1000.0
-object_y_mm = 0.0
+# Pose sets: one per object distance (Sphere_MultiPose.m obj_dist), each with the object position
+# it was computed for. `use` picks the set the app scans with (restart the app after changing it).
+# Files: ../ME470/ME470 Control Math/Poses_<name>.csv, regenerated 2026-12-05 by Claude in MATLAB
+# (MultiPose_CSV.m with obj_dist set) from the teammate's ME470 772f9b8 plus local fixes (measured
+# d1/d4/d6, J1 +-90, camera +x6), so they match [dh] / [camera] here exactly.
+# Cube of the range's size on the table, centre at (object_x, object_y), camera on a sphere of
+# radius edge + standoff about the cube centre (distance = 0.5 m in Sphere_MultiPose.m).
+use = "1m"
 standoff_mm = 500.0
 
+[waypoints.sets.1m]
+file = "config/scan_waypoints_1m.csv"     # object centre 1 m from the robot (J1 axis)
+object_x_mm = 1000.0
+object_y_mm = 0.0
+
+[waypoints.sets.p8m]
+file = "config/scan_waypoints_p8m.csv"    # object centre 0.8 m from the robot
+object_x_mm = 800.0
+object_y_mm = 0.0
+
 [scan]
-dwell_s = 5.0                 # wait at each scan pose (camera capture)
+dwell_s = 10.0                # wait at each scan pose (camera capture); 10 s (user 2026-12-06, was 5)
 # The operator app scans the [waypoints] file. This order is for the developer simulator
 # (python -m scanner.app sim). The hand-made poses of 2026-11-23 (front_top, front_left, ...)
 # were computed for the old camera model (-x6, x = 925) and were removed on 2026-12-04.

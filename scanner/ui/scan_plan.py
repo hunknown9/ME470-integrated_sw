@@ -41,12 +41,22 @@ LEGEND_HTML = (
     f"{swatch('#4cf273', 'OK')} &nbsp; {swatch('#ff5959', 'a problem')} &nbsp; "
     f"{swatch('#8c8c99', 'off')} &nbsp; {swatch('#ffd91a', 'selected')}<br><br>"
     f"<b>Scene</b><br>{swatch('#e6734d', 'object (the size range cube)')}<br>"
-    f"{swatch('#8c8c99', 'scan sphere')} &nbsp; {swatch('#4dd9ff', 'camera view')}<br><br>"
+    f"{swatch('#8c8c99', 'scan sphere')} &nbsp; {swatch('#4dd9ff', 'camera view')}<br>"
+    "Camera axes at the lens (seen facing the lens):<br>"
+    f"{swatch('#e64040', 'X out of the lens')} &nbsp; {swatch('#4dcc4d', 'Y right')} &nbsp; "
+    f"{swatch('#598cff', 'Z up (camera top)')}<br><br>"
     "<b>Object faces</b> (darker = grazing angle)<br>"
     f"{swatch('#38383f', 'not scanned')} &nbsp; {swatch('#f2bf26', '1 view')} &nbsp; "
     f"{swatch('#8cd94d', '2')} &nbsp; {swatch('#26a64d', '3+')}<br><br>"
     "<b>Controls</b><br>Trackpad: swipe = pan, Shift+swipe = orbit, pinch = zoom<br>"
     "Mouse: drag = orbit")
+CAM_AXIS_MM = 120.0           # length of the camera x / y / z axes drawn at the lens
+# Drawn camera axes (UI only, user 2026-12-06), seen looking at the camera from the front (at the
+# lens): X = out of the lens (view direction), Y = to the viewer's right, Z = up (top of the camera).
+# The camera DATA frame (Helios / OpenCV: x right, y down, z forward, used for the point clouds,
+# T_ee_cam and the Live Feed axes) is not changed: X_ui = z, Y_ui = -x, Z_ui = -y.
+CAM_AXIS_COLOURS = np.array([[0.9, 0.25, 0.25, 1.0], [0.3, 0.8, 0.3, 1.0], [0.35, 0.55, 1.0, 1.0]],
+                            np.float32).repeat(2, axis=0)
 PICK_PX = 16                  # a click this close to a view dot (screen pixels) selects it
 PREVIEW_SPEEDS = (1.0, 5.0, 10.0, 25.0)
 DEFAULT_PREVIEW_SPEED = 10.0
@@ -126,11 +136,13 @@ class ScanPlan(QtCore.QObject):
         self._joint_item = gl.GLScatterPlotItem(pos=np.zeros((1, 3)), color=JOINT_COLOUR, size=16)
         self._cam_item = gl.GLLinePlotItem(pos=np.zeros((2, 3)), color=CAMERA_COLOUR, width=2,
                                            mode="lines", antialias=True)
+        self._cam_axes = gl.GLLinePlotItem(pos=np.zeros((6, 3)), color=CAM_AXIS_COLOURS, width=4,
+                                           mode="lines", antialias=True)
         self._dots = gl.GLScatterPlotItem(pos=np.zeros((0, 3)), size=14)
         self._sel_cam = gl.GLLinePlotItem(pos=np.zeros((2, 3)), color=VIEW_SEL_COLOUR, width=2,
                                           mode="lines", antialias=True)
         for item in (self._box_item, self._patch_item, self._sphere_item, self._arm_item,
-                     self._joint_item, self._cam_item, self._dots, self._sel_cam):
+                     self._joint_item, self._cam_item, self._cam_axes, self._dots, self._sel_cam):
             v.addItem(item)
         v.clicked.connect(self._on_view_clicked)
         v.setCameraPosition(pos=QtGui.QVector3D(600, 0, 300), distance=3000, elevation=25,
@@ -152,6 +164,7 @@ class ScanPlan(QtCore.QObject):
         T = camera_pose(self.scene, q)
         length = float(np.linalg.norm(self.scene.scan_center - T[:3, 3]))
         self._cam_item.setData(pos=_frustum(T, self.scene.fov_deg, max(length, 100.0)))
+        self._cam_axes.setData(pos=camera_axes_lines(T, CAM_AXIS_MM))
 
     def _draw_scene(self) -> None:
         m = self.scene
@@ -654,3 +667,13 @@ class ScanPlan(QtCore.QObject):
 
     def shutdown(self) -> None:
         self.stop()
+
+
+def camera_axes_lines(T_cam: np.ndarray, length: float) -> np.ndarray:
+    """Segments (6 x 3) from the lens along the drawn camera axes X, Y, Z (see CAM_AXIS_MM):
+    X = view direction, Y = right seen facing the lens, Z = camera top. [camera] up_axis_in_flange
+    sets the camera's turn about its view axis."""
+    p = T_cam[:3, 3]
+    R = T_cam[:3, :3]
+    axes = (R[:, 2], -R[:, 0], -R[:, 1])        # OpenCV z, -x, -y
+    return np.array([[p, p + length * a] for a in axes], np.float32).reshape(6, 3)

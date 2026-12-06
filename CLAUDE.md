@@ -70,8 +70,9 @@ Explain steps to the user in plain words; they are not a software person.
   (X/Y/Z, in or mm; the longest side counts) -> size range -> the range's views from the waypoint
   file, tick on/off (views with a problem are locked off), click to show, simulated
   Preview / Pause / Home / Stop; the Robot Control page runs the ticked views on the real arm.
-- `scanner/arm/waypoints.py` + `config/scan_waypoints.csv`: teammate's predefined poses; the current file was regenerated 2026-12-05 by Claude in MATLAB with the measured lengths (ME470 772f9b8 + local fixes), so it matches `[dh]` / `[camera]` exactly
-  (copy of ME470 `Poses.csv`, 1-11 in by 0.5, 8 views each). That file (commit 5bf19cf)
+- `scanner/arm/waypoints.py` + `config/scan_waypoints_<set>.csv`: teammate's predefined poses, one set per object
+  distance (`1m`: object centre x 1000, `p8m`: x 800); `[waypoints] use` picks one. The files were regenerated 2026-12-05 by Claude in MATLAB with the measured lengths (ME470 772f9b8 + local fixes), so it matches `[dh]` / `[camera]` exactly
+  (copies of ME470 `Poses_1m.csv` / `Poses_p8m.csv`, 1-11 in by 0.5, 8 views each). That file (commit 5bf19cf)
   has one row per JOINT (columns = poses) despite its header; the loader reads both.
   Range "5.5" = longest side over 5 and up to 5.5 in. Object placement for the file:
   centre x 1000, sphere radius edge + 500 ([waypoints]).

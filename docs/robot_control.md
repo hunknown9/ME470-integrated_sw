@@ -116,8 +116,11 @@ J4 and J6 have no measured motor limits yet (`motor_min_deg` / `motor_max_deg`);
   d1 154.375 (table to J2 axis: 141.675 + 12.7 pegboard), a1 -57.7875 (J2 axis 57.8 mm behind J1,
   away from the object), d4 181.4, d6 138 (J5 axis to the lens centre height: 96 + 42), camera lens
   39.25 mm from the J6 axis, camera facing away from the object at the zero pose (+x6).
-  `config/scan_waypoints.csv` was regenerated with exactly these (2026-12-05, MATLAB
-  `MultiPose_CSV.m`), so every view aims at the cube centre in the app's model. (The 2026-12-04
+  The scan poses were regenerated with exactly these (2026-12-05, MATLAB `MultiPose_CSV.m`), so
+  every view aims at the cube centre in the app's model. Two sets: `config/scan_waypoints_1m.csv`
+  (object centre 1 m from the J1 axis) and `config/scan_waypoints_p8m.csv` (0.8 m); choose with
+  `[waypoints] use = "1m"` / `"p8m"` in `config/robot.toml` and restart the app. The object must
+  then stand at that distance (x 1000 or 800 mm, y 0). (The 2026-12-04
   values d1 184.375, d4 242.6, d6 166.5 were wrong.)
   The poses use J2 up to 85 and J5 up to 95 (J5 needs the temporary motor max 159.5).
 - Tick one view first, Run scan, hand on the power switch; then more views.

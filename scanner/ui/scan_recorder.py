@@ -77,6 +77,9 @@ class ScanRecorder(QtCore.QObject):
             job["object"] = {"length": round(length, 2), "width": round(width, 2), "height": round(height, 2)}
             if plan.range is not None:
                 job["size_range_in"] = plan.range.size_in
+            model = plan.base_model
+            job["waypoint_set"] = model.waypoint_set
+            job["object_centre_xy_mm"] = list(model.wp_object_xy)
         return job
 
     def _on_arrived(self, index: int, name: str, q_from) -> None:

@@ -47,12 +47,28 @@ def test_size_ranges_pick_the_smallest_cube_that_holds_the_object():
     assert all(len(p) == 8 for p in t.poses.values())
 
 
-def test_the_file_poses_aim_the_camera_at_the_cube_centre():
-    """The poses file (MATLAB MultiPose_CSV.m with the measured lengths), with the config's DH
-    and camera mount, puts the camera on the scan sphere looking at the cube centre: the file
-    and the app's model agree."""
-    m = load_model()
+@pytest.mark.parametrize("pose_set", ["1m", "p8m"])
+def test_the_file_poses_aim_the_camera_at_the_cube_centre(pose_set, tmp_path):
+    """Each pose set (MATLAB MultiPose_CSV.m with the measured lengths, one per object distance),
+    with the config's DH and camera mount, puts the camera on the scan sphere looking at the cube
+    centre at that set's object position: the files and the app's model agree."""
+    from scanner.arm.model import DEFAULT_CONFIG
+    text = DEFAULT_CONFIG.read_text()
+    cfg = tmp_path / "config" / "robot.toml"
+    cfg.parent.mkdir()
+    cfg.write_text(text.replace('use = "1m"', f'use = "{pose_set}"').replace(
+        'file = "config/', f'file = "{DEFAULT_CONFIG.parent.parent}/config/'))
+    m = load_model(cfg)
+    assert m.waypoint_set == pose_set and m.waypoint_file.name == f"scan_waypoints_{pose_set}.csv"
     _check_aim(m, load_waypoints(m.waypoint_file))
+
+
+def test_an_unknown_pose_set_is_refused(tmp_path):
+    from scanner.arm.model import DEFAULT_CONFIG
+    cfg = tmp_path / "robot.toml"
+    cfg.write_text(DEFAULT_CONFIG.read_text().replace('use = "1m"', 'use = "2m"'))
+    with pytest.raises(ValueError, match="2m"):
+        load_model(cfg)
 
 
 def _check_aim(m, t, tol_mm=0.5):
@@ -252,3 +268,25 @@ def test_every_4_5_and_5_in_view_is_usable():
             assert plan.range.size_in == size and all(plan.enabled) and not any(plan.problems)
     finally:
         plan.shutdown()
+
+
+@pytest.mark.parametrize("up, image_up_base", [([0, 0, 1], [0, 0, 1]), ([0, 1, 0], [0, -1, 0]),
+                                                ([0, -1, 0], [0, 1, 0]), ([0, 0, -1], [0, 0, -1])])
+def test_camera_axes_follow_the_up_axis(up, image_up_base):
+    """At the zero pose the camera looks along -x of the base; up_axis_in_flange turns it about
+    that axis, as the robot.toml comment says, and the drawn axes follow."""
+    from dataclasses import replace
+
+    from scanner.arm.model import camera_mount
+    from scanner.ui.scan_plan import camera_axes_lines
+    m = load_model()
+    m = replace(m, T_flange_cam=camera_mount([1, 0, 0], up, [39.25, 0, 0]))
+    T = camera_pose(m, np.zeros(6))
+    assert np.allclose(T[:3, 2], [-1, 0, 0], atol=1e-9)              # view: away from the object
+    assert np.allclose(-T[:3, 1], image_up_base, atol=1e-9)           # image up
+    seg = camera_axes_lines(T, 100.0)
+    drawn = [seg[2 * i + 1] - seg[2 * i] for i in range(3)]        # X, Y, Z as drawn
+    assert all(np.allclose(seg[2 * i], T[:3, 3]) for i in range(3))
+    assert np.allclose(drawn[0], 100 * T[:3, 2])                    # X out of the lens
+    assert np.allclose(drawn[2], 100 * np.array(image_up_base))     # Z up = camera top
+    assert np.allclose(np.cross(drawn[0], drawn[1]), 100 * drawn[2])   # right-handed: Y = right

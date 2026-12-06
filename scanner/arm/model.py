@@ -60,6 +60,7 @@ class ArmModel:
     waypoint_file: Path | None = None
     wp_object_xy: tuple[float, float] = (1000.0, 0.0)
     wp_standoff: float = 500.0
+    waypoint_set: str = ""          # [waypoints] use = ... (e.g. "1m", "p8m"), "" = no sets
 
     @property
     def n(self) -> int:
@@ -92,6 +93,14 @@ def load_model(path: Path | str | None = None) -> ArmModel:
     sim, scan, cov = c.get("sim", {}), c.get("scan", {}), c.get("coverage", {})
     cand, plan = c.get("candidates", {}), c.get("planning", {})
     wp = c.get("waypoints", {})
+    wp_set = ""
+    if "use" in wp:    # [waypoints.sets.<name>]: file + object position; "use" picks one
+        wp_set = str(wp["use"])
+        sets = wp.get("sets", {})
+        if wp_set not in sets:
+            raise ValueError(f"{path}: [waypoints] use = {wp_set!r}, but there is no "
+                             f"[waypoints.sets.{wp_set}] (have: {', '.join(sets) or 'none'})")
+        wp = {**wp, **sets[wp_set]}
     wp_file = None
     if "file" in wp:   # relative to the repository (the folder that holds config/)
         wp_file = Path(wp["file"])
@@ -127,6 +136,7 @@ def load_model(path: Path | str | None = None) -> ArmModel:
         waypoint_file=wp_file,
         wp_object_xy=(float(wp.get("object_x_mm", 1000.0)), float(wp.get("object_y_mm", 0.0))),
         wp_standoff=float(wp.get("standoff_mm", 500.0)),
+        waypoint_set=wp_set,
     )
     sizes = {len(x) for x in (model.a, model.alpha, model.d, model.theta_offset, model.names,
                               model.q_min, model.q_max, model.v_max, model.a_max)}
