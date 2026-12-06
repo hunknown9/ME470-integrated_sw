@@ -27,6 +27,7 @@ from ..robot.teensy import Opener, open_serial
 from .acquisition import AcquisitionThread
 from .fused_view import show_fused_cloud
 from .robot_panel import MOVING_STATES, RobotPanel
+from .scan_recorder import ScanRecorder
 from .theme import (AMBER, GREEN, RED, TEXT_FAINT, TEXT_MUTED, VIEWER_BG, ComboBox,
                     LegendOverlay, Section, TabStrip, GripSplitter, match_title_bar, mono_font, pin,
                     set_role, set_variant, swatch, tabbed_island)
@@ -222,6 +223,11 @@ class MainWindow(QtWidgets.QMainWindow):
         self._thread.capture_saved.connect(self._on_capture_saved)
         self._thread.warning.connect(lambda text: self.statusBar().showMessage(text, 5000))
         self._thread.failed.connect(self._on_failed)
+        # Run scan: one capture + robot state per view, in its own scan folder
+        self.scan_recorder = ScanRecorder(self._thread, self._capture_dir, self.scan_plan, self)
+        self.scan_recorder.message.connect(self._robot_panel._append)
+        self.scan_recorder.message.connect(lambda text: self.statusBar().showMessage(text, 5000))
+        self._robot_panel.scan_started.connect(self.scan_recorder.start)
         self._thread.start()
 
         self._timer = QtCore.QTimer(self)

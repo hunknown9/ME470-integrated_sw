@@ -132,10 +132,15 @@ class ScanRunner(QtCore.QObject):
     pose of the list (normally zero). The same code drives the simulated or the real arm.
 
     ``pause()`` takes effect at the next pose: the current move and capture finish, then
-    the runner waits until ``resume()``."""
+    the runner waits until ``resume()``.
+
+    ``arrived_at`` is emitted at each pose except the last (home): a listener that needs the
+    arm to stay there longer than ``dwell_s`` (a capture being saved) calls ``hold()`` and
+    later ``release()``; the next move starts when the dwell is over and nothing holds."""
 
     progress = QtCore.Signal(str)
     finished = QtCore.Signal(bool)   # True = whole sequence done
+    arrived_at = QtCore.Signal(int, str, object)   # pose index, name, joints at the move's start
 
     def __init__(self, arm: ArmBackend, poses: list[tuple[str, np.ndarray]], dwell_s: float,
                  parent=None):
@@ -145,9 +150,12 @@ class ScanRunner(QtCore.QObject):
         self.running = False
         self.paused = False
         self._held = False          # paused and waiting before the next move
+        self._holds = 0             # hold() calls not yet released
+        self._dwell_over = False
+        self._q_from = None
         self._dwell = QtCore.QTimer(self)
         self._dwell.setSingleShot(True)
-        self._dwell.timeout.connect(self._next)
+        self._dwell.timeout.connect(self._on_dwell_over)
         arm.move_finished.connect(self._on_move_finished)
 
     def start(self) -> None:
@@ -169,10 +177,30 @@ class ScanRunner(QtCore.QObject):
             self._held = False
             self._next()
 
+    def hold(self) -> None:
+        """Keep the arm at the current pose after the dwell until ``release()``."""
+        self._holds += 1
+
+    def release(self) -> None:
+        if self._holds == 0:
+            return
+        self._holds -= 1
+        if self._holds == 0 and self._dwell_over:
+            self._dwell_over = False
+            self._next()
+
+    def _on_dwell_over(self) -> None:
+        if self._holds > 0:
+            self._dwell_over = True
+            self.progress.emit("waiting for the capture to be saved")
+            return
+        self._next()
+
     def stop(self) -> None:
         if not self.running:
             return
         self._dwell.stop()
+        self._holds, self._dwell_over = 0, False
         self.running = False
         self.paused = self._held = False
         self.arm.stop()
@@ -194,6 +222,7 @@ class ScanRunner(QtCore.QObject):
             self.finished.emit(True)
             return
         name, q = self.poses[self.index]
+        self._q_from = self.arm.joints()
         try:
             move = self.arm.move_to(q)
         except MoveRefused as exc:
@@ -217,4 +246,6 @@ class ScanRunner(QtCore.QObject):
         else:
             self.progress.emit(f"at {name}: capture ({self.dwell_s:.1f} s)")
             speed = getattr(self.arm, "speed_factor", 1.0)
+            self._dwell_over = False
             self._dwell.start(int(1000 * self.dwell_s / speed))
+            self.arrived_at.emit(self.index, name, self._q_from)

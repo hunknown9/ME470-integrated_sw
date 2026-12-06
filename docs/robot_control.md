@@ -40,7 +40,7 @@ selected size range. Then (`RealArm._execute`):
 | Button | What it does |
 |---|---|
 | Connect | Opens both ports. While connected the CAN encoders are read continuously (motors stay off). |
-| Run scan | Enables J3..J6 if they are off (safe enable, below), then visits the views ticked in Scan views, in order, waiting `[scan] dwell_s` at each, then home. Views with a problem are locked off and never sent. |
+| Run scan | Enables J3..J6 if they are off (safe enable, below), then visits the views ticked in Scan views, in order, waiting `[scan] dwell_s` at each, then home. At each view the app saves one capture with the robot state (see Scan folder below). Views with a problem are locked off and never sent. |
 | Pause / Resume | Stops at the next view (after its wait) until Resume. |
 | Home | All joints to 0 in one move (enables first if needed). |
 | Release motors | Disables J3..J6: they go limp. Support the arm. |
@@ -121,6 +121,23 @@ J4 and J6 have no measured motor limits yet (`motor_min_deg` / `motor_max_deg`);
   values d1 184.375, d4 242.6, d6 166.5 were wrong.)
   The poses use J2 up to 85 and J5 up to 95 (J5 needs the temporary motor max 159.5).
 - Tick one view first, Run scan, hand on the power switch; then more views.
+
+## Scan folder (Run scan, 2026-12-05)
+
+Each Run scan writes `data/scan_YYYYmmdd_HHMMSS/` (the capture folder, `--out`), in the layout of
+the robot <-> pipeline contract (ME470-point-cloud-processing `docs/system_and_interface.md`):
+
+- `job.json`: object X/Y/Z from the Scan Path page (length/width/height, mm), size range.
+- Per view: `view_XXX.ply` (camera frame, metres), `view_XXX.npz` (raw payload), `view_XXX.json`
+  (camera metadata plus `T_base_ee` = FK of the measured joints, 4x4 mm row-major, `q_deg`,
+  `j3_gravity_proxy`, `j3_approach`, `id`, `view`, `size_in`), `view_XXX_screenshot.png`.
+  XXX = plan view number - 1 (view 3 -> `view_002`), so a file always maps to the same waypoint.
+- At each view the arm holds: 1 s settle, then the next camera frame is saved; the next move waits
+  for it (at most 15 s, then the scan goes on without that view and the log says so). The camera
+  stream must be running (Camera page).
+- `system.json` (hand-eye `T_ee_cam`, table plane) is not written: copy it in from the pipeline
+  side before processing.
+
 
 ## Hand-eye calibration run (2026-12-05)
 

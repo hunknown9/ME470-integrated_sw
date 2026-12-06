@@ -94,6 +94,42 @@ def test_run_scan_visits_the_ticked_views_then_home(tmp_path):
         window.close()
 
 
+def test_run_scan_saves_a_capture_and_the_robot_state_at_each_view(tmp_path):
+    import json
+
+    from scanner.arm.kinematics import fk
+    from scanner.camera import load_capture
+
+    app, window, panel, teensy, motors = make_window(tmp_path)
+    try:
+        plan = window.scan_plan
+        for k in range(len(plan.poses)):
+            plan.set_enabled(k, k in (0, 2))                       # views 1 and 3
+        connect(app, panel)
+        wait_until(app, lambda: window._capture_button.isEnabled())   # camera streaming
+        panel._run_button.click()
+        wait_until(app, lambda: panel.state == "scanning", 15)
+        wait_until(app, lambda: panel.state == "ready", 90)
+        rec = window.scan_recorder
+        assert rec.saved == ["view_000", "view_002"]               # file number = plan view - 1
+        folder = rec.folder
+        job = json.loads((folder / "job.json").read_text())
+        assert job["object"]["height"] == pytest.approx(4.5 * INCH_MM, abs=0.01)
+        for name, k in (("view_000", 0), ("view_002", 2)):
+            for ext in ("ply", "npz", "json"):
+                assert (folder / f"{name}.{ext}").exists(), (name, ext)
+            meta = json.loads((folder / f"{name}.json").read_text())
+            q = np.radians(meta["q_deg"])
+            assert np.allclose(q, plan.poses[k], atol=np.radians(0.6))    # measured, at the view
+            assert np.allclose(np.array(meta["T_base_ee"]), fk(panel.arm.model, q), atol=1e-3)
+            assert meta["view"] == f"view {k + 1}" and meta["j3_approach"] in (-1, 0, 1)
+            assert "j3_gravity_proxy" in meta and meta["capture_id"] == name and meta["id"] == k
+            load_capture(folder / f"{name}.npz")
+        assert "saved view_002" in panel._log.toPlainText()
+    finally:
+        window.close()
+
+
 def test_pause_then_resume(tmp_path):
     app, window, panel, teensy, motors = make_window(tmp_path)
     try:

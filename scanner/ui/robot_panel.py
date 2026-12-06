@@ -40,6 +40,7 @@ RUN_INFO = ("Runs the views ticked in Scan views (Scan Path page) on the real ar
 class RobotPanel(QtWidgets.QWidget):
     finish_requested = QtCore.Signal()
     state_changed = QtCore.Signal(str)
+    scan_started = QtCore.Signal(object)    # the ScanRunner, before its first move
 
     def __init__(self, model: ArmModel, hardware: Hardware, scan_plan=None,
                  teensy_port: str | None = None, can_port: str | None = None,
@@ -387,6 +388,7 @@ class RobotPanel(QtWidgets.QWidget):
         self._follow(True)
         self._append(f"scan: {', '.join(n for n, _ in views)} -> home")
         self._set_state("scanning", f"Scanning {len(views)} views ...", "busy")
+        self.scan_started.emit(self.runner)
         self.runner.start()
 
     def _on_progress(self, text: str) -> None:

@@ -31,6 +31,8 @@ Explain steps to the user in plain words; they are not a software person.
   Teensy timing, CAN joint zero/direction/limits), `damiao_chain.py` (J3..J6 on one CAN
   chain, safe enable for every motor), `real_arm.py` (`RealArm(ArmBackend)`: J1/J2 `goto`
   + CAN targets timed to arrive together; `ScanRunner` drives it like `SimArm`).
+  `scanner/ui/scan_recorder.py` + `scanner/arm/view_record.py`: Run scan saves `view_XXX.ply/.npz/.json`
+  (T_base_ee of the measured joints) + `job.json` per view into `data/scan_<time>/`.
   `scanner/ui/robot_panel.py`: Robot Control page (Connect, Run scan of the ticked views, Pause,
   Home, Release, Finish, E-STOP). CAN joint zero/direction NOT measured yet: the app
   refuses to enable until `[hardware.Jn] zero_motor_deg` and `direction` are set.

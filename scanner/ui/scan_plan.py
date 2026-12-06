@@ -386,6 +386,10 @@ class ScanPlan(QtCore.QObject):
     def unit_mm(self) -> float:
         return UNITS[self._unit.currentText()]
 
+    def object_size_mm(self) -> tuple[float, float, float]:
+        """X, Y, Z of the object as entered (mm)."""
+        return tuple(s.value() * self.unit_mm for s in self._xyz)
+
     def longest_mm(self) -> float:
         return max(s.value() for s in self._xyz) * self.unit_mm
 

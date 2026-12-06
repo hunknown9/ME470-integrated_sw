@@ -78,6 +78,8 @@ J3..J6) and a suggested first test. Short version:
 2. Start the app, set the object size, tick the views (Scan Path page; the Scan Path view shows them).
 3. Robot Control page: pick the Teensy and CAN ports, **Connect**, put the arm at the zero pose,
    **Run scan**. **E-STOP** / Esc stops J1/J2 and disables J3..J6 (support the arm).
+   Each view is saved with its robot pose into `data/scan_<time>/` (`view_XXX.ply` + `.json`),
+   ready for the point-cloud pipeline.
 
 E-STOP is a software stop over USB: keep a hand on the power switch.
 

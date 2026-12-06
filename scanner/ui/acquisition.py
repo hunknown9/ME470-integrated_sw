@@ -34,6 +34,8 @@ class AcquisitionThread(QtCore.QThread):
     controls_changed = QtCore.Signal(object)  # list[ControlSpec]
     streaming_changed = QtCore.Signal(bool)
     capture_saved = QtCore.Signal(object, object)  # CapturePaths, the Frame saved
+    tagged_capture_saved = QtCore.Signal(object, object)  # CapturePaths, the tag of request_capture
+    tagged_capture_failed = QtCore.Signal(object, str)    # tag, why
     warning = QtCore.Signal(str)
     failed = QtCore.Signal(str)  # the camera is unusable and the thread is exiting
 
@@ -46,6 +48,7 @@ class AcquisitionThread(QtCore.QThread):
         self._latest: Frame | None = None
         self._stop = threading.Event()
         self._capture_native: bool | None = None  # None = no capture pending
+        self._capture_request: dict | None = None  # where / how the pending capture is saved
         self._last_frame_time = 0.0
         self._waiting_since = 0.0  # when the stream last (re)started
         self.fps = 0.0
@@ -66,8 +69,13 @@ class AcquisitionThread(QtCore.QThread):
     def set_control(self, name: str, value: Any) -> None:
         self._commands.put(("control", (name, value)))
 
-    def request_capture(self, native_ply: bool = False) -> None:
-        self._commands.put(("capture", native_ply))
+    def request_capture(self, native_ply: bool = False, directory: Path | None = None,
+                        name: str | None = None, flat: bool = False,
+                        extra: dict | None = None, tag: Any = None) -> None:
+        """Save the next frame. Defaults: the capture folder, a time-stamped name, own sub-folder.
+        With ``tag``, ``tagged_capture_saved`` (or ``tagged_capture_failed``) reports it."""
+        self._commands.put(("capture", {"native": native_ply, "directory": directory, "name": name,
+                                        "flat": flat, "extra": extra, "tag": tag}))
 
     def shutdown(self) -> None:
         self._stop.set()
@@ -121,17 +129,23 @@ class AcquisitionThread(QtCore.QThread):
                 self.controls_changed.emit(camera.controls())
             elif command == "capture":
                 if camera.is_streaming:
-                    self._capture_native = bool(argument)
+                    self._capture_native = bool(argument["native"])
+                    self._capture_request = argument
                 else:
                     self.warning.emit("Start the stream before capturing")
+                    if argument.get("tag") is not None:
+                        self.tagged_capture_failed.emit(argument["tag"], "the camera is not streaming")
 
     def _acquire(self) -> None:
         camera = self._camera
         name = native_ply = None
+        request = self._capture_request or {}
+        directory = Path(request.get("directory") or self._capture_dir)
         if self._capture_native is not None:
-            name = capture_name()
+            name = request.get("name") or capture_name()
             if self._capture_native and camera.supports_native_ply:
-                native_ply = capture_folder(self._capture_dir, name) / f"{name}_arena.ply"
+                folder = directory if request.get("flat") else capture_folder(directory, name)
+                native_ply = folder / f"{name}_arena.ply"
         try:
             frame = camera.grab(timeout_s=GRAB_TIMEOUT_S, native_ply=native_ply)
         except FrameTimeoutError:
@@ -155,14 +169,20 @@ class AcquisitionThread(QtCore.QThread):
             self._latest = frame
 
         if name is not None:
-            self._capture_native = None
+            self._capture_native = self._capture_request = None
+            tag = request.get("tag")
             if "native_ply_error" in frame.extra:
                 self.warning.emit(f"Arena PLY export failed: {frame.extra['native_ply_error']}")
                 native_ply = None
             try:
-                paths = save_capture(frame, self._capture_dir, name, camera_info=camera.info,
-                                     settings=camera.read_settings(), native_ply=native_ply)
+                paths = save_capture(frame, directory, name, camera_info=camera.info,
+                                     settings=camera.read_settings(), native_ply=native_ply,
+                                     flat=bool(request.get("flat")), extra=request.get("extra"))
             except (OSError, CameraError) as exc:
                 self.warning.emit(f"Capture could not be saved: {exc}")
+                if tag is not None:
+                    self.tagged_capture_failed.emit(tag, str(exc))
             else:
                 self.capture_saved.emit(paths, frame)
+                if tag is not None:
+                    self.tagged_capture_saved.emit(paths, tag)

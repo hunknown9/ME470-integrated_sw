@@ -85,10 +85,19 @@ def save_capture(frame: Frame, directory: Path, name: str | None = None, *,
                  camera_info: CameraInfo | None = None,
                  settings: dict[str, Any] | None = None,
                  robot_pose: Any = None, ply: bool = True,
-                 native_ply: Path | None = None) -> CapturePaths:
-    """Save one frame and its metadata into ``directory/<name>/``, returning the paths written."""
+                 native_ply: Path | None = None, flat: bool = False,
+                 extra: dict[str, Any] | None = None) -> CapturePaths:
+    """Save one frame and its metadata into ``directory/<name>/``, returning the paths written.
+
+    ``flat``: write the files into ``directory`` itself (the scan folder layout of the robot <->
+    pipeline contract: ``view_000.ply`` + ``view_000.json`` side by side). ``extra``: keys added at
+    the top level of the JSON (e.g. ``T_base_ee``)."""
     name = name or capture_name()
-    folder = capture_folder(directory, name)
+    if flat:
+        folder = Path(directory)
+        folder.mkdir(parents=True, exist_ok=True)
+    else:
+        folder = capture_folder(directory, name)
     paths = CapturePaths(npz=folder / f"{name}.npz",
                          metadata=folder / f"{name}.json",
                          ply=folder / f"{name}.ply" if ply else None,
@@ -105,6 +114,7 @@ def save_capture(frame: Frame, directory: Path, name: str | None = None, *,
                   comments=("frame camera", f"capture {name}"))
 
     metadata = {
+        **(extra or {}),
         "capture_id": name,
         "saved_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "frame": {
