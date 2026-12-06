@@ -15,7 +15,7 @@ viewpoints and merging the views into one point cloud.
 |---|---|
 | `scanner/camera` | Implemented: discovery, configuration, free-running and software-triggered acquisition, decoding to metric XYZ, saving to `.npz` + `.json` + `.ply` |
 | `scanner/ui` | Implemented: operator window (Camera / Scan plan tabs, Control / Camera settings) |
-| `scanner/robot` | Real arm: Teensy J1/J2 (`goto`, sketch v19) + Damiao CAN J3..J6; tested with fakes only, CAN joints not calibrated yet |
+| `scanner/robot` | Real arm: Teensy J1/J2 (`goto`, sketch v20) + Damiao CAN J3..J6; calibrated, first scans run on the real arm |
 | `scanner/calibration` | Placeholder |
 | `scanner/processing` | Placeholder |
 
@@ -73,7 +73,7 @@ See [docs/robot_control.md](docs/robot_control.md): hardware path, how a move is
 the buttons, the safe-enable rules, the calibration still needed (zero and direction of
 J3..J6) and a suggested first test. Short version:
 
-1. Upload stepper sketch **v19** (ME470-control) with J1/J2 at the zero pose. Close the
+1. Upload stepper sketch **v20** (ME470-control) with J1/J2 at the zero pose. Close the
    Arduino Serial Monitor.
 2. Start the app, set the object size, tick the views (Scan plan tab shows them).
 3. Robot box: pick the Teensy and CAN ports, **Connect**, put the arm at the zero pose,

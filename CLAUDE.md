@@ -26,7 +26,7 @@ Explain steps to the user in plain words; they are not a software person.
 
 ## Code map
 - `scanner/robot/teensy.py`: serial link (`TeensyLink`), port listing, parser for
-  the lines the sketch prints. Must match `stepper_bench_test.ino` v19 output (`goto`).
+  the lines the sketch prints. Must match `stepper_bench_test.ino` v20 output (`goto`, J1 -90..90, J2 -65..85).
 - Real arm (2026-12-04, `docs/robot_control.md`): `scanner/robot/hardware.py` ([hardware]:
   Teensy timing, CAN joint zero/direction/limits), `damiao_chain.py` (J3..J6 on one CAN
   chain, safe enable for every motor), `real_arm.py` (`RealArm(ArmBackend)`: J1/J2 `goto`
@@ -39,6 +39,8 @@ Explain steps to the user in plain words; they are not a software person.
   `tools/gen_fk_reference.m`), synchronised trajectories, safety checks, `ArmBackend`
   (interface) + `SimArm` + `ScanRunner`. `scanner/ui/sim_window.py`: simulator
   (`python -m scanner.app sim`). Docs: `docs/simulator.md`.
+- `tools/hand_eye_plan.py` (poses, math only) + `tools/hand_eye_run.py` (MOVES THE ARM, the user runs it):
+  checkerboard hand-eye calibration, see `docs/robot_control.md`.
 - `scanner/arm/coverage.py` + `tools/placement_study.py`: which object faces the reachable
   views see, per object distance (used to choose the object placement).
 - `scanner/arm/candidates.py`: grid of candidate views on the scan sphere ([candidates]),
@@ -56,7 +58,7 @@ Explain steps to the user in plain words; they are not a software person.
   (cube edge or X/Y/Z, in or mm) -> size range -> the range's views from the waypoint
   file, tick on/off (views with a problem are locked off), click to show, simulated
   Preview / Pause / Home / Stop; the Robot box runs the ticked views on the real arm.
-- `scanner/arm/waypoints.py` + `config/scan_waypoints.csv`: teammate's predefined poses (FK.m lengths); the app reads `config/scan_waypoints_measured.csv`, made from it by `tools/regen_waypoints.py` for the measured `[dh]` (rerun after a new teammate file or a `[dh]` change)
+- `scanner/arm/waypoints.py` + `config/scan_waypoints.csv`: teammate's predefined poses; the current file was regenerated 2026-12-05 by Claude in MATLAB with the measured lengths (ME470 772f9b8 + local fixes), so it matches `[dh]` / `[camera]` exactly
   (copy of ME470 `Poses.csv`, 1-11 in by 0.5, 8 views each). That file (commit 5bf19cf)
   has one row per JOINT (columns = poses) despite its header; the loader reads both.
   Range "5.5" = longest side over 5 and up to 5.5 in. Object placement for the file:

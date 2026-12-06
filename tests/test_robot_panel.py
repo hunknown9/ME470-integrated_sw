@@ -41,10 +41,12 @@ def make_window(tmp_path, hardware=None, fused_cloud=None):
                         hardware=hardware or calibrated())
     window.show()
     panel = window._robot_panel
-    # fast moves and waits for the test (the real speeds would take minutes)
+    # faster moves and short waits for the test. Only 2x: the CAN motors (and the fake) follow at
+    # most VLIM_MAX_RAD_S = 57 deg/s, and the scan poses swing J4 by up to ~150 deg, so a bigger
+    # speed-up makes the fake fall behind its profile (tracking stop) on wrist moves.
     plan = window.scan_plan
-    plan.base_model = replace(plan.base_model, v_max=plan.base_model.v_max * 50,
-                              a_max=plan.base_model.a_max * 50)
+    plan.base_model = replace(plan.base_model, v_max=plan.base_model.v_max * 2,
+                              a_max=plan.base_model.a_max * 2)
     panel.model = replace(panel.model, dwell_s=0.05)
     panel.arm.hw = replace(panel.arm.hw, teensy_pulses_per_deg=(0.5, 0.5))
     plan.set_object_size_mm(4.5 * INCH_MM)
@@ -53,7 +55,7 @@ def make_window(tmp_path, hardware=None, fused_cloud=None):
 
 def connect(app, panel):
     panel._connect_button.click()
-    wait_until(app, lambda: panel.state == "connected" and panel.arm.teensy_version == "v19")
+    wait_until(app, lambda: panel.state == "connected" and panel.arm.teensy_version == "v20")
 
 
 def test_uncalibrated_joints_block_the_run(tmp_path):

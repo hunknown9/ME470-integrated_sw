@@ -48,22 +48,11 @@ def test_size_ranges_pick_the_smallest_cube_that_holds_the_object():
 
 
 def test_the_file_poses_aim_the_camera_at_the_cube_centre():
-    """The teammate's poses, with the geometry of their FK.m (commit 5bf19cf), put the camera
-    on the scan sphere looking at the cube centre (checks the file is read correctly). The
-    config now holds the lengths measured on the real arm, which differ from FK.m."""
-    from dataclasses import replace
-    from scanner.arm.model import camera_mount
+    """The poses file (MATLAB MultiPose_CSV.m with the measured lengths), with the config's DH
+    and camera mount, puts the camera on the scan sphere looking at the cube centre: the file
+    and the app's model agree."""
     m = load_model()
-    m = replace(m, a=np.array([74.048, 616.0, 0, 0, 0, 0]), d=np.array([154.375, 0, 0, 184.0, 0, 138.0]),
-                T_flange_cam=camera_mount([1, 0, 0], [0, 0, 1], [40.25, 0, 0]))
-    _check_aim(m, load_waypoints(m.waypoint_file.parent / "scan_waypoints.csv"))
-
-
-def test_the_measured_poses_aim_the_camera_at_the_cube_centre():
-    """tools/regen_waypoints.py output, with the config's measured geometry."""
-    m = load_model()
-    assert m.waypoint_file.name == "scan_waypoints_measured.csv"
-    _check_aim(m, load_waypoints(m.waypoint_file), tol_mm=1.0)
+    _check_aim(m, load_waypoints(m.waypoint_file))
 
 
 def _check_aim(m, t, tol_mm=0.5):
@@ -237,9 +226,9 @@ def test_views_with_a_problem_cannot_be_ticked():
 
     plan = ScanPlan(load_model())
     try:
-        plan.set_object_size_mm(6.0 * INCH_MM)
+        plan.set_object_size_mm(2.0 * INCH_MM)
         bad = [i for i, p in enumerate(plan.problems) if p]
-        assert bad, "6 in should have a view outside the limits"
+        assert bad, "2 in should have a view too close to the table"
         k = bad[0]
         item = plan._list.topLevelItem(k)
         assert not item.flags() & QtCore.Qt.ItemFlag.ItemIsUserCheckable

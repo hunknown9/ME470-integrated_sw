@@ -1,7 +1,7 @@
 """Serial link to the Teensy 4.1 that drives the J1 and J2 steppers.
 
 The Teensy runs ``firmware/stepper_bench_test`` from the ME470-control repository
-(v19 or later for ``goto``). It reads one command per line and prints plain-text lines back;
+(v20 or later: ``goto`` with J1 -90..90, J2 -65..85). It reads one command per line and prints plain-text lines back;
 this module sends the commands and turns the lines it gets into events.
 
 Commands used here:

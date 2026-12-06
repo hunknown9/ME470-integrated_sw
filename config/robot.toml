@@ -4,25 +4,25 @@
 
 [dh]
 # Standard DH, frame layout from the teammate's FK.m / Sphere_MultiPose.m (github.com/alannaping/ME470,
-# commit 5bf19cf). Lengths measured on the real arm by the user (2026-12-04), replacing FK.m's
-# a1 74.048, d1 154.375, d4 184, d6 138:
-#   d1 = 171.675 (pegboard top to J2 axis) + 12.7 pegboard = 184.375 from the table the object stands on
-#   a1 = 57.7875 (J1 axis to J2 axis), a2 = 616 (J2 axis to J3 axis), d4 = 242.6 (J3 axis to J5 axis)
-#   d6 = 134.5 (J5 axis to J6 output face) + 32 (face to lens centre height) = 166.5, along the J6 axis
+# commit 5bf19cf). Lengths measured on the real arm by the user (2026-12-04, d values corrected 2026-12-05):
+#   d1 = 141.675 (pegboard top to J2 axis) + 12.7 pegboard = 154.375 from the table the object stands on
+#   a1 = 57.7875 (J1 axis to J2 axis, J2 behind J1 seen from the object), a2 = 616 (J2 axis to J3 axis), d4 = 181.4 (J3 axis to J5 axis)
+#   d6 = 96 (J5 axis to J6 output face) + 42 (face to lens centre height) = 138, along the J6 axis
+#   (2026-12-04 values, replaced: d1 184.375, d4 242.6, d6 166.5)
 # Zero pose (all joints 0): arm straight up.
-a = [57.7875, 616.0, 0.0, 0.0, 0.0, 0.0]
+a = [-57.7875, 616.0, 0.0, 0.0, 0.0, 0.0]   # a1 < 0: J2 axis offset AWAY from the object (real arm; FK.m c14cf1a uses -a1)
 alpha_deg = [-90.0, 0.0, -90.0, 90.0, -90.0, 0.0]
-d = [184.375, 0.0, 0.0, 242.6, 0.0, 166.5]
+d = [154.375, 0.0, 0.0, 181.4, 0.0, 138.0]
 theta_offset_deg = [0.0, -90.0, -90.0, 0.0, 0.0, 0.0]   # joint angle 0 = DH theta + offset
 
 [joints]
 names = ["J1", "J2", "J3", "J4", "J5", "J6"]
-# Limits (user, 2026-11-23; J2 max 65 -> 80 and J4 +-170 -> +-180 on 2026-12-04, user). J2 +: tilts towards the object.
+# Limits (user, 2026-11-23; J2 max 65 -> 80 and J4 +-170 -> +-180 on 2026-12-04, J1 +-45 -> +-90 and J2 max 80 -> 85 on 2026-12-05, user: 85 is fine while the camera stays clear of the table, which the clearance check covers). J2 +: tilts towards the object.
 # J3 / J5 +-95 until measured.
 # J1: IK needs about -14..+44 over the scan sphere. J4 / J6: cable limits; IK needs J4 down to
 # about -161, J6 down to about -127.
-min_deg = [-45.0, -65.0, -95.0, -180.0, -95.0, -180.0]
-max_deg = [45.0, 80.0, 95.0, 180.0, 95.0, 180.0]
+min_deg = [-90.0, -65.0, -95.0, -180.0, -95.0, -180.0]
+max_deg = [90.0, 85.0, 95.0, 180.0, 95.0, 180.0]
 # Speed and acceleration limits at the joint. J1/J2 as in the stepper sketch (10 deg/s).
 max_speed_deg_s = [10.0, 10.0, 20.0, 20.0, 20.0, 20.0]
 max_accel_deg_s2 = [20.0, 20.0, 40.0, 40.0, 40.0, 40.0]
@@ -153,11 +153,10 @@ direction = 1   # 2026-12-04: turned + by hand (counter-clockwise from above), e
 # 5bf19cf has one row per joint instead (columns = poses), which is read as well.
 # Size ranges: the row "size 1.5" serves objects whose longest side is over 1 and up to 1.5 in.
 # Copy a new file from ../ME470/ME470 Control Math/Poses.csv when the teammate updates it.
-# The app reads the measured-geometry copy: tools/regen_waypoints.py recomputes the teammate's
-# poses (config/scan_waypoints.csv, unchanged) for the [dh] / [camera] lengths measured on the real
-# arm, keeping each view's camera pose. Rerun it after copying a new teammate file or changing [dh].
-file = "config/scan_waypoints_measured.csv"
-teammate_file = "config/scan_waypoints.csv"
+# Current file: Poses.csv regenerated 2026-12-05 (Claude, MATLAB MultiPose_CSV.m) from the
+# teammate's ME470 772f9b8 plus local fixes (measured d1/d4/d6, J1 +-90, camera +x6), so it
+# matches [dh] / [camera] here exactly.
+file = "config/scan_waypoints.csv"
 # Object placement the file was computed for (Sphere_MultiPose.m): cube of the range's size
 # on the table, centre at (object_x, object_y), camera on a sphere of radius edge + standoff
 # about the cube centre (obj_dist = 1 m, distance = 0.5 m).

@@ -62,7 +62,7 @@ def make_arm(hw=None, motors=None, teensy=None):
     arm.failed.connect(fails.append)
     arm.connect_ports("FAKE", "FAKECAN", teensy_opener=lambda p: teensy,
                       chain_opener=chain_opener_for(motors), chain_modes=lambda: MODES)
-    wait_until(lambda: arm.connected and arm.teensy_version == "v19")
+    wait_until(lambda: arm.connected and arm.teensy_version == "v20")
     return arm, motors, teensy, msgs, fails
 
 
@@ -144,10 +144,10 @@ def test_teensy_refusal_stops_the_move_and_the_motors_hold():
         wait_until(lambda: arm.ready, 15)
         arm.model = replace(arm.model, q_max=arm.model.q_max.copy(),
                             box_min=np.array([3000.0, -100.0, 0.0]))   # object out of the way
-        arm.model.q_max[1] = math.radians(85)            # app allows J2 85, sketch only 80
+        arm.model.q_max[1] = math.radians(90)            # app allows J2 90, sketch only 85
         done = []
         arm.move_finished.connect(done.append)
-        arm.move_to(np.radians([0, 82.0, 0, 0, 0, 0]))
+        arm.move_to(np.radians([0, 87.0, 0, 0, 0, 0]))
         wait_until(lambda: done)
         assert done == [False] and any("refused" in t for t in msgs)
         assert all(m.enabled for m in motors.values())     # holding, not dropped

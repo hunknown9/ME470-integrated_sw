@@ -1,4 +1,4 @@
-"""A stand-in for the Teensy's serial port that answers like stepper_bench_test.ino v18/v19.
+"""A stand-in for the Teensy's serial port that answers like stepper_bench_test.ino v18/v19/v20.
 
 No hardware: it only prints the lines the sketch would print, on a faster clock.
 """
@@ -12,14 +12,14 @@ import time
 PULSES_PER_DEG = {"J1": 1000 * 10 * 28 / 22 / 360, "J2": 1000 * 50 / 360}
 SPEED_DEG_S = 10.0
 
-GOTO_MIN = (-45.0, -65.0)   # kMinDeg / kMaxDeg of sketch v19
-GOTO_MAX = (45.0, 80.0)
+GOTO_MIN = (-90.0, -65.0)   # kMinDeg / kMaxDeg of sketch v20
+GOTO_MAX = (90.0, 85.0)
 
 SCAN_ORDER = [("wp6", 30.0, 62.0), ("wp3", 0.0, 62.0), ("wp1", -30.0, 62.0), ("home", 0.0, 0.0)]
 
 
 class FakeTeensy:
-    def __init__(self, move_s: float = 0.15, wait_s: float = 0.3, version: str = "v19",
+    def __init__(self, move_s: float = 0.15, wait_s: float = 0.3, version: str = "v20",
                  pulse_scale: float | None = None):
         """``pulse_scale`` set: print the move plan like the sketch (pulses scaled down by
         this factor so tests run fast) and take as long as the sketch would for those

@@ -8,12 +8,12 @@ button does. Written 2026-12-04. Code: `scanner/robot/` (`hardware.py`, `damiao_
 
 | Joints | Link | Command |
 |---|---|---|
-| J1, J2 | Teensy 4.1, sketch `stepper_bench_test.ino` **v19** (ME470-control) | `goto <J1 deg> <J2 deg> <deg/s>` |
+| J1, J2 | Teensy 4.1, sketch `stepper_bench_test.ino` **v20** (ME470-control) | `goto <J1 deg> <J2 deg> <deg/s>` |
 | J3..J6 | Damiao USB-to-CAN board, one CAN chain (IDs 0x01..0x04 / feedback 0x11..0x14) | position-velocity mode, one target + speed per move |
 
 The Teensy counts J1/J2 from where the arm was at its start-up: power it up (or upload)
-with J1/J2 at the zero pose. Sketch v19 refuses `goto` targets outside J1 -45..45,
-J2 -65..80 (`kMinDeg` / `kMaxDeg`), a second check behind the app's `[joints]` limits.
+with J1/J2 at the zero pose. Sketch v20 refuses `goto` targets outside J1 -90..90,
+J2 -65..85 (`kMinDeg` / `kMaxDeg`), a second check behind the app's `[joints]` limits.
 
 ## One move
 
@@ -112,11 +112,30 @@ J4 and J6 have no measured motor limits yet (`motor_min_deg` / `motor_max_deg`);
 
 - Speeds: `[joints] max_speed_deg_s` (J3..J6 at 20 deg/s) and the sketch's 10 deg/s.
   Lower them for the first runs if wanted.
-- Link lengths measured on the real arm (2026-12-04, `[dh]`): d1 184.375 (table to J2 axis),
-  a1 57.7875, d4 242.6, d6 166.5 (J5 axis to the lens centre height), camera lens 39.25 mm from
-  the J6 axis. The teammate's poses were computed with FK.m's lengths (camera up to ~7 deg off
-  and 3-10 cm away on the real arm), so the app now reads `config/scan_waypoints_measured.csv`
-  from `tools/regen_waypoints.py`: same camera pose per view (or, where that fails the checks,
-  same camera position with the image turned), joint angles for the measured lengths. All 8
-  views of 4.5 and 5 in pass; J5 stays below 92 deg there.
+- Link lengths measured on the real arm (`[dh]`, d values corrected by the user 2026-12-05):
+  d1 154.375 (table to J2 axis: 141.675 + 12.7 pegboard), a1 -57.7875 (J2 axis 57.8 mm behind J1,
+  away from the object), d4 181.4, d6 138 (J5 axis to the lens centre height: 96 + 42), camera lens
+  39.25 mm from the J6 axis, camera facing away from the object at the zero pose (+x6).
+  `config/scan_waypoints.csv` was regenerated with exactly these (2026-12-05, MATLAB
+  `MultiPose_CSV.m`), so every view aims at the cube centre in the app's model. (The 2026-12-04
+  values d1 184.375, d4 242.6, d6 166.5 were wrong.)
+  The poses use J2 up to 85 and J5 up to 95 (J5 needs the temporary motor max 159.5).
 - Tick one view first, Run scan, hand on the power switch; then more views.
+
+## Hand-eye calibration run (2026-12-05)
+
+Checkerboard (10 x 7 squares, 236 x 166.5 mm, on 2 mm box board) flat on the table (top 2.1 mm), centre at
+x 700, y 0, long side along base y (user 2026-12-05: on the table, as the objects are scanned).
+
+- `tools/hand_eye_plan.py` (math only) writes `config/hand_eye_poses.json`: 18 poses (12 "calib",
+  4 "check", all with gravity pushing J3 towards +; 2 "backlash" with it pushing towards -), camera 660-700 mm from the board, tilted up to 30 deg, turned about the view axis;
+  each checked for joint limits (J3/J5 within +-93, J4/J6 within +-170), table and board clearance,
+  the whole board in 90 % of the view (for any camera roll), and the joint path from the previous pose.
+- `tools/hand_eye_run.py` MOVES THE ARM (the user runs it; app closed). It uses the app's `RealArm`
+  (safe enable, path checks with the board box as the obstacle, v20 sketch). Per pose: Enter moves,
+  J3 always arrives moving in + (overshoot 6 deg below first when needed), after 1.5 s the joints are
+  read and the arm holds; capture into the session folder and press Enter: the new `.npz` becomes
+  `view_XXX.npz` and `view_XXX.json` is written (`q_deg` measured, `T_base_ee` = FK of `q_deg`,
+  `j3_gravity_proxy`, `j3_approach`, `role`). `--dry-run` runs it on the simulated arm.
+- Then `ME470-point-cloud-processing/tools/hand_eye_checkerboard.py --captures <session folder>`
+  fits `T_ee_cam` and a J3 offset. The scan must use the same `[dh]` as the calibration.

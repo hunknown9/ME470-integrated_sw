@@ -1,6 +1,6 @@
 """Robot box of the Control tab: connects to the real arm and runs the ticked scan views.
 
-J1/J2 go through the Teensy (sketch v19), J3..J6 through the Damiao CAN chain
+J1/J2 go through the Teensy (sketch v20), J3..J6 through the Damiao CAN chain
 (``scanner.robot.real_arm.RealArm``). Run scan visits the views ticked in Scan views,
 in order, waiting ``[scan] dwell_s`` at each, then goes home (all joints 0). Before the
 first move the J3..J6 motors are enabled with the safe-enable rules, which need the arm
