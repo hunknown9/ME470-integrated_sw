@@ -1,10 +1,13 @@
 """Operator window.
 
-Top: a navigation bar that switches the main view between "Camera" (the live 3D point
-cloud) and "Scan plan" (the arm, the object and the scan views in 3D), with the latest
-message and the camera / robot connection status. Right: E-STOP, always visible, above
-two pages: "Control" (object size, scan views, robot) and "Camera settings". Live
-readouts and the legend float over the 3D view.
+Two rounded islands on a black backdrop, each under folder tabs. Left: the viewer ("Live
+Feed" / "Scan Path"; beside the tabs the latest message and the camera / robot status): the
+live point cloud, or the arm, the object and the scan views. Live readouts and the legend
+sit over the view's bottom edge. Right: four pages, "Scan Path" (object size, scan views,
+preview), "Robot Control" (the robot, E-STOP with the run buttons), "Camera" (stream,
+captures, camera settings) and "Display" (what the live view shows). While the
+robot moves the pages are locked to Robot Control, so E-STOP stays in sight. The pages are
+made of flat sections that fold with a click.
 """
 
 from __future__ import annotations
@@ -23,9 +26,10 @@ from ..robot.hardware import load_hardware
 from ..robot.teensy import Opener, open_serial
 from .acquisition import AcquisitionThread
 from .fused_view import show_fused_cloud
-from .robot_panel import RobotPanel
-from .theme import (AMBER, GREEN, RED, TEXT_FAINT, TEXT_MUTED, VIEWER_BG, LegendOverlay,
-                    Segmented, mono_font, pin, set_role, set_variant, swatch)
+from .robot_panel import MOVING_STATES, RobotPanel
+from .theme import (AMBER, GREEN, RED, TEXT_FAINT, TEXT_MUTED, VIEWER_BG, ComboBox,
+                    LegendOverlay, Section, TabStrip, GripSplitter, match_title_bar, mono_font, pin,
+                    set_role, set_variant, swatch, tabbed_island)
 
 log = logging.getLogger(__name__)
 
@@ -52,6 +56,17 @@ CLIP_SLIDER_MAX_MM = 3000  # the spin boxes beside the sliders go further, up to
 VALUE_WIDGETS = (QtWidgets.QComboBox, QtWidgets.QAbstractSpinBox,
                  QtWidgets.QAbstractSlider)   # the wheel never changes these
 CHIP_COLOURS = {"ok": GREEN, "busy": AMBER, "off": TEXT_FAINT, "bad": RED}
+WINDOW_TITLE = "3D Reconstruction Software"
+MESSAGE_CHARS = 70    # the message over the viewer is cut to this length
+SIDE_PAGES = ("Scan Path", "Robot Control", "Camera", "Display")
+ROBOT_PAGE = 1
+CAMERA_INFO = ("Capture frame saves the current frame (point cloud, metadata and a screenshot "
+               "of this window) to the capture folder.\n\nHover over a camera setting below for "
+               "what it does. Changing one briefly restarts the stream.")
+CLIP_INFO = ("Hides points outside the range in the 3D view. Display only: captures still save "
+             "every point. To drop points from the data, use the camera's distance limits.")
+COLOUR_INFO = ("Depth range the colours span. Points outside it keep the end colours; nothing "
+               "is hidden.")
 CAMERA_LEGEND_HTML = (
     "<b>Axes</b> (camera frame at the origin)<br>"
     f"{swatch('#e64040', 'X')} &nbsp; {swatch('#4dcc4d', 'Y (down)')} &nbsp; "
@@ -115,7 +130,7 @@ SETTING_PARENTS = {
 GROUP_NOTES = {
     "Distance limits (removes points)":
         "Applied in the camera: points outside the limits are not saved. "
-        "To hide points without losing them, use Display (3D view) below.",
+        "To hide points without losing them, use Hide points on the Display page.",
 }
 # Settings shown as a slider beside a spin box, and the setting each must not
 # cross: +1 for a minimum that must stay at or below its partner, -1 for a maximum.
@@ -168,9 +183,10 @@ class MainWindow(QtWidgets.QMainWindow):
                  can_port: str | None = None, chain_opener=None, chain_modes=None,
                  arm_config: Path | None = None, hardware=None):
         super().__init__()
-        self.setWindowTitle("ME470 3D scanner")
+        self.setWindowTitle(WINDOW_TITLE)
         self.resize(1560, 900)
         self._arm_config = arm_config
+        self._capture_dir = Path(capture_dir)
         self._hardware = hardware          # tests pass a calibrated one; default: from the config
 
         self._frame: Frame | None = None
@@ -192,6 +208,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self._can_args["chain_modes"] = chain_modes
 
         self._forwarding_wheel = False
+        self._cloud_stale = False
         self._build_ui(camera)
         # The wheel / trackpad never changes a value (dropdown, number box, slider): values
         # change by clicking only. Camera settings are rebuilt later, so the filter sits on
@@ -208,6 +225,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._thread.start()
 
         self._timer = QtCore.QTimer(self)
+        self._timer.setTimerType(QtCore.Qt.TimerType.PreciseTimer)   # even frame pacing
         self._timer.timeout.connect(self._refresh)
         self._timer.start(REFRESH_INTERVAL_MS)
 
@@ -226,23 +244,23 @@ class MainWindow(QtWidgets.QMainWindow):
 
         self._main_tabs = QtWidgets.QTabWidget()
         self._main_tabs.setDocumentMode(True)
-        self._main_tabs.addTab(self._build_cloud_view(), "Camera")
-        self._main_tabs.addTab(self._build_scan_plan(), "Scan plan")
+        self._main_tabs.addTab(self._build_cloud_view(), "Live Feed")
+        self._main_tabs.addTab(self._build_scan_plan(), "Scan Path")
+        self._main_tabs.currentChanged.connect(self._on_view_changed)
 
         side_panel = self._build_side_panel(camera)
-        splitter = QtWidgets.QSplitter(QtCore.Qt.Orientation.Horizontal)
-        splitter.setHandleWidth(1)
-        splitter.addWidget(self._main_tabs)
+        splitter = self._splitter = GripSplitter(QtCore.Qt.Orientation.Horizontal)
+        splitter.setHandleWidth(10)      # the gap between the two islands; drag it to resize
+        splitter.addWidget(self._build_viewer())
         splitter.addWidget(side_panel)
-        splitter.setSizes([1150, 410])
+        splitter.setSizes([1560 - side_panel.minimumWidth(), side_panel.minimumWidth()])
         splitter.setStretchFactor(0, 1)
         splitter.setCollapsible(1, False)
 
         central = QtWidgets.QWidget()
         layout = QtWidgets.QVBoxLayout(central)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(0)
-        layout.addWidget(self._build_navbar())
+        layout.setContentsMargins(8, 4, 8, 8)
+        layout.setSpacing(6)
         layout.addWidget(self._banner)
         layout.addWidget(splitter, 1)
         self.setCentralWidget(central)
@@ -251,56 +269,67 @@ class MainWindow(QtWidgets.QMainWindow):
         # Start with the focus on the view: a focused box in the side panel would scroll it.
         self._main_tabs.setFocus()
 
-        # Messages go to the navigation bar; the status bar itself stays hidden so the
-        # views reach the bottom of the window.
+        # Messages go to the label beside the viewer's tabs; the status bar itself stays hidden so
+        # the views reach the bottom of the window.
         self.statusBar().messageChanged.connect(self._show_message)
         self.statusBar().hide()
         self.statusBar().showMessage("Connecting to the camera...")
 
-    def _build_navbar(self) -> QtWidgets.QWidget:
-        bar = QtWidgets.QFrame()
-        bar.setObjectName("navbar")
-        layout = QtWidgets.QHBoxLayout(bar)
-        layout.setContentsMargins(14, 8, 14, 8)
-        layout.setSpacing(10)
-        mark = QtWidgets.QLabel("ME")
-        mark.setObjectName("brandMark")
-        mark.setFixedSize(24, 24)
-        mark.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
-        name = QtWidgets.QLabel("ME470 Scanner")
-        name.setObjectName("brandName")
-        layout.addWidget(mark)
-        layout.addWidget(name)
-        layout.addSpacing(20)
-
-        self._nav = Segmented(["Camera", "Scan plan"])
-        self._nav.buttons[0].setToolTip("Live 3D point cloud from the camera  (Ctrl+1)")
-        self._nav.buttons[1].setToolTip("The arm, the object and the scan views in 3D,\n"
-                                        "simulation only  (Ctrl+2)")
-        self._nav.bind(self._main_tabs)
-        layout.addWidget(self._nav)
-        for key, index in (("Ctrl+1", 0), ("Ctrl+2", 1)):
-            shortcut = QtGui.QShortcut(QtGui.QKeySequence(key), self)
-            shortcut.activated.connect(lambda index=index: self._main_tabs.setCurrentIndex(index))
-
+    def _build_status(self) -> QtWidgets.QWidget:
+        """Beside the viewer's tabs: the latest message and the camera / robot status."""
+        status = QtWidgets.QWidget()
+        bar = QtWidgets.QHBoxLayout(status)
+        bar.setContentsMargins(14, 0, 10, 0)
+        bar.setSpacing(14)
         self._message_label = QtWidgets.QLabel()
         self._message_label.setObjectName("navMessage")
         self._message_label.setAlignment(QtCore.Qt.AlignmentFlag.AlignRight
                                          | QtCore.Qt.AlignmentFlag.AlignVCenter)
         self._message_label.setSizePolicy(QtWidgets.QSizePolicy.Policy.Ignored,
                                           QtWidgets.QSizePolicy.Policy.Preferred)
-        layout.addWidget(self._message_label, 1)
-
+        bar.addWidget(self._message_label, 1)
         self._camera_chip = QtWidgets.QLabel()
         self._robot_chip = QtWidgets.QLabel()
         for chip in (self._camera_chip, self._robot_chip):
             chip.setObjectName("chip")
-            layout.addWidget(chip)
-        return bar
+            bar.addWidget(chip)
+        for key, tabs, index in (("Ctrl+1", self._main_tabs, 0), ("Ctrl+2", self._main_tabs, 1)):
+            shortcut = QtGui.QShortcut(QtGui.QKeySequence(key), self)
+            shortcut.activated.connect(lambda tabs=tabs, index=index: tabs.setCurrentIndex(index))
+        return status
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        match_title_bar(self)      # the title bar takes the backdrop colour (Windows 11)
+
+    def _build_viewer(self) -> QtWidgets.QWidget:
+        """The viewer island: the 3D views under their folder tabs."""
+        viewer = QtWidgets.QFrame()
+        viewer.setObjectName("island")
+        layout = QtWidgets.QVBoxLayout(viewer)
+        # the 3D view is a plain rectangle: the margin keeps it out of the round corners
+        layout.setContentsMargins(6, 6, 6, 6)
+        layout.setSpacing(0)
+        layout.addWidget(self._main_tabs, 1)
+
+        self._nav = TabStrip(self._main_tabs)
+        self._nav.setTabToolTip(0, "Live 3D point cloud from the camera  (Ctrl+1)")
+        self._nav.setTabToolTip(1, "The arm, the object and the scan views in 3D,\n"
+                                   "simulation only  (Ctrl+2)")
+        box = tabbed_island(self._nav, viewer, self._build_status())
+        box.setMinimumWidth(520)
+        return box
+
+    def _on_view_changed(self, index: int) -> None:
+        if index == 0 and self._cloud_stale and self._frame is not None:
+            self._show(self._frame)      # catch up at once, e.g. while the stream is stopped
 
     def _show_message(self, text: str) -> None:
-        self._message_label.setText(text)
+        self.last_message = text
         self._message_label.setToolTip(text)
+        if len(text) > MESSAGE_CHARS:
+            text = text[:MESSAGE_CHARS - 1].rstrip() + "…"
+        self._message_label.setText(text)
 
     def _get_hardware(self):
         if self._hardware is None:
@@ -359,7 +388,7 @@ class MainWindow(QtWidgets.QMainWindow):
         hud.setObjectName("hud")
         hud.setAttribute(QtCore.Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         hud_layout = QtWidgets.QHBoxLayout(hud)
-        hud_layout.setContentsMargins(12, 6, 12, 6)
+        hud_layout.setContentsMargins(4, 2, 4, 2)
         hud_layout.setSpacing(16)
         for label, tip in ((self._fps_label, "Frames per second shown"),
                            (self._frame_label, "Camera frame number"),
@@ -368,74 +397,98 @@ class MainWindow(QtWidgets.QMainWindow):
             label.setFont(mono_font())
             label.setToolTip(tip)
             hud_layout.addWidget(label)
-        pin(hud, view, "top-left")
-        pin(LegendOverlay(CAMERA_LEGEND_HTML), view, "bottom-left")
+        pin(hud, view, "bottom-left")
+        pin(LegendOverlay(CAMERA_LEGEND_HTML, align="right"), view, "bottom-right")
         return view
 
     def _build_side_panel(self, camera: Camera) -> QtWidgets.QWidget:
         panel = QtWidgets.QFrame()
-        panel.setObjectName("sidebar")
+        panel.setObjectName("island")
         layout = QtWidgets.QVBoxLayout(panel)
-        layout.setContentsMargins(12, 12, 4, 0)
+        layout.setContentsMargins(12, 12, 4, 10)
         layout.setSpacing(10)
 
         self._robot_panel = RobotPanel(self._limited_model(), self._get_hardware(),
                                        self.scan_plan, teensy_port=self._robot_port,
                                        teensy_opener=self._serial_opener, **self._can_args)
-        caption = set_role(QtWidgets.QLabel("Runs the views ticked in Scan views on the real arm "
-                                            "(J1/J2 Teensy, J3–J6 CAN)."), "hint")
-        caption.setWordWrap(True)
-        self._robot_panel.layout().insertWidget(0, caption)
         self._robot_panel.finish_requested.connect(self.show_fused_cloud)
         self._robot_panel.state_changed.connect(lambda _: self._update_robot_chip())
+        self._robot_panel.state_changed.connect(self._lock_pages)
         estop = QtGui.QShortcut(QtGui.QKeySequence(QtCore.Qt.Key.Key_Escape), self)
         estop.setContext(QtCore.Qt.ShortcutContext.ApplicationShortcut)
         estop.activated.connect(self.emergency_stop)
 
-        # always visible: E-STOP (taken out of the robot box)
+        # E-STOP sits with the run buttons of the Robot Control page; the pages are locked to that one while the
+        # robot moves (`_lock_pages`), so it is in sight whenever it matters. Like Esc, it
+        # also stops the simulated preview.
         self._estop_button = self._robot_panel._estop_button
-        estop_row = QtWidgets.QHBoxLayout()
-        estop_row.setContentsMargins(0, 0, 8, 0)
-        estop_row.addWidget(self._estop_button)
-        layout.addLayout(estop_row)
+        if self.scan_plan is not None:
+            self._estop_button.clicked.connect(self.scan_plan.stop)
 
         self._side_tabs = QtWidgets.QTabWidget()
         self._side_tabs.setDocumentMode(True)
-        self._side_tabs.addTab(self._scrolling(self._build_control_tab()), "Control")
-        self._side_tabs.addTab(self._scrolling(self._build_camera_tab(camera)), "Camera settings")
-        self._side_nav = Segmented(["Control", "Camera settings"], expand=True)
-        self._side_nav.buttons[0].setToolTip("Object size, scan views and the robot")
-        self._side_nav.buttons[1].setToolTip("Stream, captures, camera settings and the 3D display")
-        self._side_nav.bind(self._side_tabs)
-        nav_row = QtWidgets.QHBoxLayout()
-        nav_row.setContentsMargins(0, 0, 8, 0)
-        nav_row.addWidget(self._side_nav)
-        layout.addLayout(nav_row)
+        for name, page in zip(SIDE_PAGES, (self._build_scan_tab(), self._build_control_tab(),
+                                           self._build_camera_tab(camera),
+                                           self._build_display_tab())):
+            area = self._scrolling(page)
+            self._side_tabs.addTab(area, name)
+            area.setAutoFillBackground(False)      # the tab widget switches it on
         layout.addWidget(self._side_tabs, 1)
-        panel.setMinimumWidth(380)
-        return panel
+        self._side_nav = TabStrip(self._side_tabs)
+        self._side_nav.setTabToolTip(0, "Object size, scan views and the simulated preview")
+        self._side_nav.setTabToolTip(1, "Connect to the robot and run the scan")
+        self._side_nav.setTabToolTip(2, "Stream, captures and camera settings")
+        self._side_nav.setTabToolTip(3, "What the live view shows: hidden points, colours, 3D view")
+        box = tabbed_island(self._side_nav, panel, fill=True)
+        box.setMinimumWidth(self._side_nav.sizeHint().width())    # as wide as its tabs
+        return box
+
+    def _lock_pages(self, state: str) -> None:
+        """While the robot moves, only the Robot Control page (with E-STOP) can be shown."""
+        moving = state in MOVING_STATES
+        if moving:
+            self._side_tabs.setCurrentIndex(ROBOT_PAGE)
+        for index in range(self._side_nav.count()):
+            if index != ROBOT_PAGE:
+                self._side_nav.setTabEnabled(index, not moving)
+        self._splitter.handle(1).setEnabled(not moving)       # no resizing either
+        self._side_nav.update()
+
+    def _build_display_tab(self) -> QtWidgets.QWidget:
+        tab, layout = self._tab_page()
+        for section in self._build_display_sections():
+            layout.addWidget(section)
+        layout.addStretch(1)
+        return tab
 
     @staticmethod
     def _tab_page() -> tuple[QtWidgets.QWidget, QtWidgets.QVBoxLayout]:
         tab = QtWidgets.QWidget()
         layout = QtWidgets.QVBoxLayout(tab)
         layout.setContentsMargins(0, 0, 8, 16)
-        layout.setSpacing(4)
+        layout.setSpacing(0)
         return tab, layout
 
-    def _build_control_tab(self) -> QtWidgets.QWidget:
+    def _build_scan_tab(self) -> QtWidgets.QWidget:
         tab, layout = self._tab_page()
         if self.scan_plan is not None:
             layout.addWidget(self.scan_plan.controls)
+        else:
+            missing = set_role(QtWidgets.QLabel("Scan planning is unavailable."), "hint")
+            layout.addWidget(missing)
+        layout.addStretch(1)
+        return tab
+
+    def _build_control_tab(self) -> QtWidgets.QWidget:
+        tab, layout = self._tab_page()
         layout.addWidget(self._robot_panel)
         layout.addStretch(1)
         return tab
 
     def _build_camera_tab(self, camera: Camera) -> QtWidgets.QWidget:
         tab, layout = self._tab_page()
-        camera_box = QtWidgets.QGroupBox("Camera")
-        camera_layout = QtWidgets.QVBoxLayout(camera_box)
-        camera_layout.setSpacing(8)
+        camera_box = Section("Camera", CAMERA_INFO)
+        camera_layout = camera_box.vbox()
         self._camera_label = QtWidgets.QLabel("Connecting...")
         self._camera_label.setWordWrap(True)
         self._stream_button = QtWidgets.QPushButton("Stop stream")
@@ -464,38 +517,21 @@ class MainWindow(QtWidgets.QMainWindow):
         camera_layout.addLayout(buttons)
         camera_layout.addWidget(self._native_ply_box)
         camera_layout.addWidget(self._capture_label)
+        self._settings_hint = set_role(QtWidgets.QLabel("Waiting for the camera..."), "hint")
+        self._settings_hint.setWordWrap(True)
+        camera_layout.addWidget(self._settings_hint)
         layout.addWidget(camera_box)
-        layout.addWidget(self._build_settings_tab())
-        layout.addWidget(self._collapsible("Display (3D view)", self._build_display_tab()))
+        # One section per group of camera settings; settings the camera lacks are left
+        # out, and a section with none of its settings stays hidden.
+        self._setting_forms: dict[str, tuple[Section, QtWidgets.QFormLayout]] = {}
+        for title in (*(title for title, _ in SETTING_GROUPS), "Other"):
+            box = Section(title)
+            form = box.form()
+            box.hide()
+            layout.addWidget(box)
+            self._setting_forms[title] = (box, form)
         layout.addStretch(1)
         return tab
-
-    @staticmethod
-    def _collapsible(title: str, content: QtWidgets.QWidget) -> QtWidgets.QWidget:
-        """A section that opens and closes with a click on its title (starts closed)."""
-        box = QtWidgets.QWidget()
-        layout = QtWidgets.QVBoxLayout(box)
-        layout.setContentsMargins(0, 8, 0, 0)
-        layout.setSpacing(0)
-        button = QtWidgets.QToolButton()
-        button.setText(title)
-        button.setCheckable(True)
-        set_role(button, "section")
-        button.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
-        button.setToolButtonStyle(QtCore.Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        button.setArrowType(QtCore.Qt.ArrowType.RightArrow)
-        button.setSizePolicy(QtWidgets.QSizePolicy.Policy.Expanding,
-                             QtWidgets.QSizePolicy.Policy.Fixed)
-        content.setVisible(False)
-
-        def toggle(open_: bool) -> None:
-            content.setVisible(open_)
-            button.setArrowType(QtCore.Qt.ArrowType.DownArrow if open_
-                                else QtCore.Qt.ArrowType.RightArrow)
-        button.toggled.connect(toggle)
-        layout.addWidget(button)
-        layout.addWidget(content)
-        return box
 
     @staticmethod
     def _set_chip(label: QtWidgets.QLabel, name: str, text: str, kind: str) -> None:
@@ -522,55 +558,23 @@ class MainWindow(QtWidgets.QMainWindow):
         area.setWidgetResizable(True)
         area.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         area.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+        # the page shows the island behind it instead of painting the window colour
+        for part in (area, area.viewport(), widget):
+            part.setAutoFillBackground(False)
         return area
 
-    def _build_settings_tab(self) -> QtWidgets.QWidget:
-        tab = QtWidgets.QWidget()
-        layout = QtWidgets.QVBoxLayout(tab)
-        layout.setContentsMargins(0, 8, 0, 0)
-        layout.setSpacing(4)
-        self._settings_hint = set_role(QtWidgets.QLabel("Waiting for the camera..."), "hint")
-        self._settings_hint.setWordWrap(True)
-        layout.addWidget(self._settings_hint)
-        # One box per group; settings the camera lacks are left out, and a box
-        # with none of its settings stays hidden.
-        self._setting_forms: dict[str, tuple[QtWidgets.QGroupBox, QtWidgets.QFormLayout]] = {}
-        for title in (*(title for title, _ in SETTING_GROUPS), "Other"):
-            box = QtWidgets.QGroupBox(title)
-            form = self._form(box)
-            box.hide()
-            layout.addWidget(box)
-            self._setting_forms[title] = (box, form)
-        layout.addStretch(1)
-        return tab
-
-    @staticmethod
-    def _form(box: QtWidgets.QGroupBox) -> QtWidgets.QFormLayout:
-        form = QtWidgets.QFormLayout(box)
-        form.setFieldGrowthPolicy(QtWidgets.QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
-        form.setLabelAlignment(QtCore.Qt.AlignmentFlag.AlignLeft
-                               | QtCore.Qt.AlignmentFlag.AlignVCenter)
-        form.setHorizontalSpacing(12)
-        form.setVerticalSpacing(8)
-        return form
-
-    def _build_display_tab(self) -> QtWidgets.QWidget:
-        tab = QtWidgets.QWidget()
-        layout = QtWidgets.QVBoxLayout(tab)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(4)
-        colour_box = QtWidgets.QGroupBox("Colour scale")
-        colour_box.setToolTip("Depth range the colours span. Points outside it keep\n"
-                              "the end colours; nothing is hidden.")
-        colour_form = self._form(colour_box)
-        view_box = QtWidgets.QGroupBox("3D view")
-        form = self._form(view_box)
+    def _build_display_sections(self) -> list[Section]:
+        """How the 3D view draws the cloud (nothing here changes the data); start folded."""
+        colour_box = Section("Colour scale", COLOUR_INFO)
+        colour_form = colour_box.form()
+        view_box = Section("3D view")
+        form = view_box.form()
         self._auto_range_box = QtWidgets.QCheckBox("Fit to the scene")
         self._auto_range_box.setChecked(True)
         self._auto_range_box.toggled.connect(self._on_auto_range_toggled)
         self._near_spin = self._metre_spin(0.30)
         self._far_spin = self._metre_spin(1.50)
-        self._step_combo = QtWidgets.QComboBox()
+        self._step_combo = ComboBox()
         for step in POINT_STEPS:
             self._step_combo.addItem("every pixel" if step == 1 else f"every {step} pixels", step)
         self._step_combo.setCurrentIndex(POINT_STEPS.index(2))
@@ -586,19 +590,12 @@ class MainWindow(QtWidgets.QMainWindow):
         form.addRow("Points", self._step_combo)
         form.addRow("Point size", self._size_spin)
         form.addRow(reset_button)
-        layout.addWidget(self._build_clip_box())
-        layout.addWidget(colour_box)
-        layout.addWidget(view_box)
         self._on_auto_range_toggled(True)
-        layout.addStretch(1)
-        return tab
+        return [self._build_clip_box(), colour_box, view_box]
 
-    def _build_clip_box(self) -> QtWidgets.QGroupBox:
-        box = QtWidgets.QGroupBox("Hide points (view only)")
-        box.setToolTip("Hides points outside the range in the 3D view.\n"
-                       "Display only: captures still save every point.\n"
-                       "To drop points from the data, use the camera's distance limits.")
-        form = self._form(box)
+    def _build_clip_box(self) -> Section:
+        box = Section("Hide points", CLIP_INFO)
+        form = box.form()
         self._clip_box = QtWidgets.QCheckBox("Show only points between")
         self._clip_min_slider, self._clip_min_spin = self._clip_slider(0.30)
         self._clip_max_slider, self._clip_max_spin = self._clip_slider(1.50)
@@ -665,7 +662,7 @@ class MainWindow(QtWidgets.QMainWindow):
     # acquisition-thread events -----------------------------------------------
 
     def _on_opened(self, info: CameraInfo, controls: list[ControlSpec]) -> None:
-        self.setWindowTitle(f"ME470 3D scanner - {info.model} ({info.serial})")
+        self._camera_chip.setToolTip(f"{info.model}, serial {info.serial}")
         details = [f"{info.model}", f"Serial {info.serial}"]
         if info.ip:
             details.append(f"IP {info.ip}")
@@ -734,7 +731,7 @@ class MainWindow(QtWidgets.QMainWindow):
                                            distance=1.15 * depth, elevation=20, azimuth=-75)
 
     def _set_controls(self, controls: list[ControlSpec]) -> None:
-        """Rebuild the settings tab from what the camera reports."""
+        """Rebuild the camera-setting sections from what the camera reports."""
         for _, form in self._setting_forms.values():
             while form.rowCount():
                 form.removeRow(0)
@@ -748,10 +745,7 @@ class MainWindow(QtWidgets.QMainWindow):
         grouped.append(("Other", [spec for spec in controls if spec.name not in known]))
         for title, group in grouped:
             box, form = self._setting_forms[title]
-            if group and title in GROUP_NOTES:
-                note = set_role(QtWidgets.QLabel(GROUP_NOTES[title]), "hint")
-                note.setWordWrap(True)
-                form.addRow(note)
+            box.set_info(GROUP_NOTES.get(title, "") if group else "")
             for spec in group:
                 label, help_text = SETTING_INFO.get(spec.name, (spec.name, ""))
                 parent = specs.get(SETTING_PARENTS.get(spec.name, ""))
@@ -772,9 +766,9 @@ class MainWindow(QtWidgets.QMainWindow):
                     form.addRow(label_widget, widget)
                 self._control_widgets[spec.name] = widget
             box.setVisible(bool(group))
-        self._settings_hint.setText(
-            "Hover over a setting for what it does. Changing one briefly restarts the stream."
-            if controls else "This camera reports no adjustable settings.")
+        self._settings_hint.setText("" if controls
+                                    else "This camera reports no adjustable settings.")
+        self._settings_hint.setVisible(not controls)
 
     def _control_widget(self, spec: ControlSpec) -> QtWidgets.QWidget:
         send = self._thread.set_control
@@ -782,7 +776,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 and spec.minimum is not None and spec.maximum is not None):
             return self._slider_control(spec)
         if spec.kind == "enum":
-            widget = QtWidgets.QComboBox()
+            widget = ComboBox()
             widget.addItems(spec.options)
             widget.setCurrentText(str(spec.value))
             widget.textActivated.connect(lambda text, name=spec.name: send(name, text))
@@ -881,6 +875,11 @@ class MainWindow(QtWidgets.QMainWindow):
     def _draw_cloud(self, frame: Frame, colour_indices: np.ndarray, shown: np.ndarray) -> None:
         if self._cloud_item is None:
             return
+        if self._main_tabs.currentIndex() != 0:
+            # Live Feed is hidden: leave the cloud alone so the Scan Path view stays smooth
+            self._cloud_stale = True
+            return
+        self._cloud_stale = False
         step = self._step_combo.currentData()
         keep = shown[::step, ::step]
         points = frame.xyz_m[::step, ::step][keep]

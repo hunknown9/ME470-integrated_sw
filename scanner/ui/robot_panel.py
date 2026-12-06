@@ -1,4 +1,4 @@
-"""Robot box of the Control tab: connects to the real arm and runs the ticked scan views.
+"""The Robot Control page: connects to the real arm and runs the ticked scan views.
 
 J1/J2 go through the Teensy (sketch v19), J3..J6 through the Damiao CAN chain
 (``scanner.robot.real_arm.RealArm``). Run scan visits the views ticked in Scan views,
@@ -23,14 +23,21 @@ from ..robot.damiao_chain import _modes, open_damiao_chain
 from ..robot.hardware import Hardware
 from ..robot.real_arm import RealArm
 from ..robot.teensy import Opener, list_ports, open_serial
-from .theme import AMBER, GREEN, RED, TEXT, mono_font, set_role, set_variant
+from .theme import (AMBER, GREEN, RED, TEXT, ComboBox, Section, mono_font, set_icon, set_role,
+                    set_variant)
 
 LOG_LINES = 300
 STATUS_COLOURS = {"idle": TEXT, "busy": AMBER, "done": GREEN, "alarm": RED}
 MOVING_STATES = ("enabling", "scanning", "paused", "homing")
+CONNECTION_INFO = ("J1/J2: serial port of the Teensy that drives the two steppers (close the "
+                   "Arduino Serial Monitor first). J3–J6: serial port of the Damiao USB-to-CAN "
+                   "board. Connecting does not move the arm or enable any motor.")
+RUN_INFO = ("Runs the views ticked in Scan views (Scan Path page) on the real arm, in order, waiting "
+            "at each, then goes home. The first time, J3–J6 are enabled: the arm must be at "
+            "the zero pose (straight up).")
 
 
-class RobotPanel(QtWidgets.QGroupBox):
+class RobotPanel(QtWidgets.QWidget):
     finish_requested = QtCore.Signal()
     state_changed = QtCore.Signal(str)
 
@@ -38,7 +45,7 @@ class RobotPanel(QtWidgets.QGroupBox):
                  teensy_port: str | None = None, can_port: str | None = None,
                  teensy_opener: Opener = open_serial, chain_opener=open_damiao_chain,
                  chain_modes=_modes, parent=None):
-        super().__init__("Robot", parent)
+        super().__init__(parent)
         self.model = model
         self.hw = hardware
         self.scan_plan = scan_plan
@@ -62,7 +69,9 @@ class RobotPanel(QtWidgets.QGroupBox):
 
     def _build(self) -> None:
         layout = QtWidgets.QVBoxLayout(self)
-        layout.setSpacing(10)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        connection = Section("Connection", CONNECTION_INFO)
         grid = QtWidgets.QGridLayout()
         grid.setHorizontalSpacing(8)
         grid.setVerticalSpacing(6)
@@ -89,12 +98,12 @@ class RobotPanel(QtWidgets.QGroupBox):
         grid.addWidget(self._can_combo, 1, 1, 1, 2)
         grid.addWidget(self._connect_button, 2, 0, 1, 3)
         grid.setColumnStretch(1, 1)
-        layout.addLayout(grid)
+        connection.vbox().addLayout(grid)
+        layout.addWidget(connection)
 
-        status = QtWidgets.QFrame()
-        status.setObjectName("inset")
-        status_layout = QtWidgets.QVBoxLayout(status)
-        status_layout.setContentsMargins(12, 10, 12, 10)
+        run = Section("Scan run", RUN_INFO)
+        run_layout = run.vbox(10)
+        status_layout = QtWidgets.QVBoxLayout()
         status_layout.setSpacing(4)
         self._status_label = QtWidgets.QLabel()
         self._status_label.setWordWrap(True)
@@ -109,20 +118,23 @@ class RobotPanel(QtWidgets.QGroupBox):
                                       "are not set shows its raw motor encoder angle instead:\n"
                                       "read it with the arm at the zero pose to calibrate it.")
         status_layout.addWidget(self._joints_label)
-        layout.addWidget(status)
+        run_layout.addLayout(status_layout)
 
         row = QtWidgets.QHBoxLayout()
-        self._run_button = QtWidgets.QPushButton("▶  Run scan")
+        self._run_button = QtWidgets.QPushButton(" Run scan")
         set_variant(self._run_button, "success")
+        set_icon(self._run_button, "play", "#ffffff")
         self._run_button.setToolTip("Moves the robot through the views ticked in Scan views, in order,\n"
                                     "waiting at each, then home. The first time, J3..J6 are enabled:\n"
                                     "the arm must be at the zero pose (straight up).")
         self._run_button.clicked.connect(self.run_scan)
-        self._pause_button = QtWidgets.QPushButton("Pause")
+        self._pause_button = QtWidgets.QPushButton(" Pause")
+        set_icon(self._pause_button, "pause")
         self._pause_button.setToolTip("Stops at the next view (after its wait); press again to go on")
         self._pause_button.clicked.connect(self.toggle_pause)
-        self._home_button = QtWidgets.QPushButton("Home")
+        self._home_button = QtWidgets.QPushButton(" Home")
         set_variant(self._home_button, "warning")
+        set_icon(self._home_button, "home", AMBER)
         self._home_button.setToolTip("All joints to 0 (the zero pose), one synchronised move")
         self._home_button.clicked.connect(self.go_home)
         for b in (self._run_button, self._pause_button, self._home_button):
@@ -131,7 +143,26 @@ class RobotPanel(QtWidgets.QGroupBox):
         row.addWidget(self._run_button, 2)
         row.addWidget(self._pause_button, 1)
         row.addWidget(self._home_button, 1)
-        layout.addLayout(row)
+        run_layout.addLayout(row)
+
+        # with the run buttons; always live, so it never looks (or is) switched off
+        self._estop_button = QtWidgets.QPushButton("E-STOP")
+        set_variant(self._estop_button, "danger")
+        self._estop_button.setMinimumHeight(52)
+        keycap = QtWidgets.QLabel("Esc")
+        keycap.setObjectName("keycap")
+        keycap.setAttribute(QtCore.Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        cap_row = QtWidgets.QHBoxLayout(self._estop_button)
+        cap_row.setContentsMargins(0, 0, 14, 0)
+        cap_row.addStretch(1)
+        cap_row.addWidget(keycap, 0, QtCore.Qt.AlignmentFlag.AlignVCenter)
+        self._estop_button.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
+        self._estop_button.setToolTip(
+            "Stops J1/J2 where they are and disables J3..J6 (they go limp: support the arm).\n"
+            "Software stop over USB: if a cable or this program fails, use the power switch.")
+        self._estop_button.clicked.connect(self.emergency_stop)
+        run_layout.addWidget(self._estop_button)
+
 
         row2 = QtWidgets.QHBoxLayout()
         self._release_button = QtWidgets.QPushButton("Release motors")
@@ -146,38 +177,31 @@ class RobotPanel(QtWidgets.QGroupBox):
             b.setMinimumWidth(0)
         row2.addWidget(self._release_button)
         row2.addWidget(self._finish_button)
-        layout.addLayout(row2)
+        run_layout.addLayout(row2)
+        layout.addWidget(run)
 
-        self._estop_button = QtWidgets.QPushButton("E-STOP   ·   Esc")
-        set_variant(self._estop_button, "danger")
-        self._estop_button.setMinimumHeight(48)
-        self._estop_button.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
-        self._estop_button.setToolTip(
-            "Stops J1/J2 where they are and disables J3..J6 (they go limp: support the arm).\n"
-            "Software stop over USB: if a cable or this program fails, use the power switch.")
-        self._estop_button.clicked.connect(self.emergency_stop)
-        layout.addWidget(self._estop_button)
-
+        messages = Section("Messages")
         self._log = QtWidgets.QPlainTextEdit()
         self._log.setReadOnly(True)
         self._log.setMaximumBlockCount(LOG_LINES)
         self._log.setFixedHeight(110)
         self._log.setFont(mono_font())
         self._log.setPlaceholderText("Robot messages appear here")
-        layout.addWidget(self._log)
+        messages.vbox().addWidget(self._log)
+        layout.addWidget(messages)
         self._show_joints()
 
     @staticmethod
     def _port_combo(tooltip: str) -> QtWidgets.QComboBox:
-        combo = QtWidgets.QComboBox()
+        combo = ComboBox()
         combo.setEditable(True)
         combo.setToolTip(tooltip)
         combo.setSizePolicy(QtWidgets.QSizePolicy.Policy.Expanding, QtWidgets.QSizePolicy.Policy.Fixed)
         combo.setMinimumContentsLength(6)
-        # long port names must not widen the panel: the combo shrinks, the list shows them whole
+        # long port names must not widen the panel: the combo shrinks, and its list (as wide
+        # as the combo) cuts them short; each row's tooltip has the whole name
         combo.setSizeAdjustPolicy(
             QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        combo.view().setMinimumWidth(320)
         return combo
 
     def refresh_ports(self, teensy_prefer: str | None = None, can_prefer: str | None = None) -> None:
@@ -192,6 +216,7 @@ class RobotPanel(QtWidgets.QGroupBox):
         combo.clear()
         for port in ports:
             combo.addItem(port.label, port.device)
+            combo.setItemData(combo.count() - 1, port.label, QtCore.Qt.ItemDataRole.ToolTipRole)
         if prefer_can and not current:
             current = next((p.device for p in ports if p.is_can), None)
         if current:
@@ -225,10 +250,10 @@ class RobotPanel(QtWidgets.QGroupBox):
         self._run_button.setEnabled(idle and self.arm.connected)
         self._home_button.setEnabled(idle and self.arm.connected)
         self._pause_button.setEnabled(s in ("scanning", "paused"))
-        self._pause_button.setText("Resume" if s == "paused" else "Pause")
+        self._pause_button.setText(" Resume" if s == "paused" else " Pause")
+        set_icon(self._pause_button, "play" if s == "paused" else "pause")
         self._release_button.setEnabled(self.arm.ready and s not in MOVING_STATES)
         self._finish_button.setEnabled(s not in MOVING_STATES)
-        self._estop_button.setEnabled(linked)
         for w in (self._teensy_combo, self._can_combo, self._refresh_button):
             w.setEnabled(not linked)
         self._connect_button.setText("Disconnect" if linked else "Connect")

@@ -85,7 +85,7 @@ table_clearance_mm = 30.0     # links and camera must stay this far above the ta
 object_clearance_mm = 30.0    # and this far from the object box
 
 [sim]
-update_hz = 50.0
+update_hz = 100.0
 speed_factor = 1.0            # 2 = simulate twice as fast as the real arm
 
 [hardware]

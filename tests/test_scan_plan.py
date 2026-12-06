@@ -123,7 +123,6 @@ def test_scan_plan_picks_the_range_and_previews_the_ticked_views():
         # views with a joint-limit or clearance problem start unticked, the others ticked
         assert plan.enabled == [not p for p in plan.problems]
         # X / Y / Z: the longest side counts
-        plan._mode_xyz.setChecked(True)
         for spin, v in zip(plan._xyz, (2.0, 7.3, 3.0)):
             spin.setValue(v)
         assert plan.range.size_in == 7.5
@@ -139,8 +138,8 @@ def test_scan_plan_picks_the_range_and_previews_the_ticked_views():
         plan._range_combo.setCurrentIndex(0)
         plan._on_range_chosen(0)
         assert plan.range.size_in == 1.0 and plan.manual_range
+        assert "by hand" in plan._object_section.info.text_shown
 
-        plan._mode_cube.setChecked(True)
         plan.set_object_size_mm(6.0 * INCH_MM)
         # click a view: the arm shows it; click again: back to all views
         k = plan.enabled.index(True)
@@ -176,7 +175,7 @@ def test_the_wheel_never_changes_a_value(tmp_path, capfd):
     try:
         plan = window.scan_plan
         boxes = [(plan._range_combo, plan._range_combo.currentIndex),
-                 (plan._edge, plan._edge.value), (window._clip_min_slider, window._clip_min_slider.value)]
+                 (plan._xyz[0], plan._xyz[0].value), (window._clip_min_slider, window._clip_min_slider.value)]
         for widget, value in boxes:
             before = value()
             pos = QtCore.QPointF(5, 5)
@@ -189,7 +188,7 @@ def test_the_wheel_never_changes_a_value(tmp_path, capfd):
             assert value() == before, widget
         # the wheel over the panel's own scroll bar scrolls it (no endless forwarding)
         wait_until(app, lambda: window._control_widgets)   # the camera's settings are listed
-        window._side_tabs.setCurrentIndex(1)   # Camera settings: tall enough to scroll
+        window._side_tabs.setCurrentIndex(2)   # Camera page: tall enough to scroll
         window.resize(1560, 500)
         app.processEvents()
         area = window._side_tabs.currentWidget()
