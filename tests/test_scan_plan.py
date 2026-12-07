@@ -58,7 +58,7 @@ def _model_with_set(tmp_path, pose_set):
     text = re.sub(r'(?m)^use = "[^"]*"', f'use = "{pose_set}"', DEFAULT_CONFIG.read_text())
     cfg = tmp_path / "config" / "robot.toml"
     cfg.parent.mkdir(exist_ok=True)
-    cfg.write_text(text.replace('file = "config/', f'file = "{DEFAULT_CONFIG.parent.parent}/config/'))
+    cfg.write_text(text.replace('file = "config/', f'file = "{DEFAULT_CONFIG.parent.parent.as_posix()}/config/'))
     return cfg
 
 
