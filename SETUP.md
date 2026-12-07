@@ -75,7 +75,7 @@ install them once the files are on disk.
 
 ## 3. Teensy (robot)
 
-- The Teensy must run `firmware/stepper_bench_test/stepper_bench_test.ino`
+- The Teensy must run `firmware/stepper_control/stepper_control.ino`
   **v18 or later** from github.com/hunknown9/ME470-control (v18 adds
   `start_scan`). The scan order and the wait at each waypoint are set in that
   sketch (`kScanOrder`, `kScanDwellMs`), not in this app.

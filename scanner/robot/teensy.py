@@ -1,6 +1,6 @@
 """Serial link to the Teensy 4.1 that drives the J1 and J2 steppers.
 
-The Teensy runs ``firmware/stepper_bench_test`` from the ME470-control repository
+The Teensy runs ``firmware/stepper_control`` (called stepper_bench_test up to v20) from the ME470-control repository
 (v20 or later: ``goto`` with J1 -90..90, J2 -65..85). It reads one command per line and prints plain-text lines back;
 this module sends the commands and turns the lines it gets into events.
 
@@ -90,7 +90,7 @@ def list_ports() -> list[PortInfo]:
     return sorted(found, key=lambda p: (not p.is_teensy, p.device))
 
 
-# Lines the sketch prints (stepper_bench_test.ino v18) -----------------------------
+# Lines the sketch prints (stepper_control.ino; v18..v20 as stepper_bench_test.ino) -----------------------------
 
 @dataclass(frozen=True)
 class TeensyEvent:
@@ -130,7 +130,7 @@ _PATTERNS = [
     ("goto_started", re.compile(r"^--- goto: ")),
     ("goto_rejected", re.compile(r"^goto rejected: ")),
     ("move_done", re.compile(r"^(done|already there)$")),
-    ("hello", re.compile(r"^Stepper bench test \((v\d+)\)")),
+    ("hello", re.compile(r"^Stepper (?:bench test|control) \((v\d+)\)")),   # v21+: "Stepper control"
     ("axis_plan", re.compile(rf"^(J\d): {_NUMBER} -> {_NUMBER} deg, (-?\d+) pulses")),
     ("lead_axis", re.compile(rf"^lead axis (J\d), up to {_NUMBER} pulses/s")),
 ]

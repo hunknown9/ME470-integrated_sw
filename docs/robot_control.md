@@ -8,7 +8,7 @@ button does. Written 2026-12-04. Code: `scanner/robot/` (`hardware.py`, `damiao_
 
 | Joints | Link | Command |
 |---|---|---|
-| J1, J2 | Teensy 4.1, sketch `stepper_bench_test.ino` **v20** (ME470-control) | `goto <J1 deg> <J2 deg> <deg/s>` |
+| J1, J2 | Teensy 4.1, sketch `stepper_control.ino` **v20+** (v20 was named `stepper_bench_test.ino`) (ME470-control) | `goto <J1 deg> <J2 deg> <deg/s>` |
 | J3..J6 | Damiao USB-to-CAN board, one CAN chain (IDs 0x01..0x04 / feedback 0x11..0x14) | position-velocity mode, one target + speed per move |
 
 The Teensy counts J1/J2 from where the arm was at its start-up: power it up (or upload)

@@ -102,7 +102,7 @@ speed_factor = 1.0            # 2 = simulate twice as fast as the real arm
 
 [hardware]
 # How the app drives the real arm (scanner/robot/). Angles in degrees.
-# J1, J2: steppers on the Teensy (sketch stepper_bench_test.ino v19, "goto" command). These numbers
+# J1, J2: steppers on the Teensy (sketch stepper_control.ino, "goto" command). These numbers
 # must match the sketch's kAxes / kSpeedDegPerSec / ramp: the app uses them to time each move so
 # J3..J6 arrive together with J1/J2. The Teensy counts from where the arm was at its start-up,
 # so power it up (or upload) with J1/J2 at the zero pose.
@@ -197,7 +197,7 @@ object_x_mm = 800.0
 object_y_mm = 0.0
 
 [scan]
-dwell_s = 10.0                # wait at each scan pose (camera capture); 10 s (user 2026-12-06, was 5)
+dwell_s = 7.0                 # wait at each scan pose (camera capture); 7 s (user 2026-12-06; was 5, then 10)
 # The operator app scans the [waypoints] file. This order is for the developer simulator
 # (python -m scanner.app sim). The hand-made poses of 2026-11-23 (front_top, front_left, ...)
 # were computed for the old camera model (-x6, x = 925) and were removed on 2026-12-04.

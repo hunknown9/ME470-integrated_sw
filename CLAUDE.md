@@ -26,7 +26,7 @@ Explain steps to the user in plain words; they are not a software person.
 
 ## Code map
 - `scanner/robot/teensy.py`: serial link (`TeensyLink`), port listing, parser for
-  the lines the sketch prints. Must match `stepper_bench_test.ino` v20 output (`goto`, J1 -90..90, J2 -65..85).
+  the lines the sketch prints. Must match `stepper_control.ino` output (v20 = `stepper_bench_test.ino`; v21 renamed only) (`goto`, J1 -90..90, J2 -65..85).
 - Real arm (2026-12-04, `docs/robot_control.md`): `scanner/robot/hardware.py` ([hardware]:
   Teensy timing, CAN joint zero/direction/limits), `damiao_chain.py` (J3..J6 on one CAN
   chain, safe enable for every motor), `real_arm.py` (`RealArm(ArmBackend)`: J1/J2 `goto`
@@ -82,7 +82,7 @@ Explain steps to the user in plain words; they are not a software person.
 - `demo/fused_cloud.ply`: cloud shown by Finish (from ME470-point-cloud-processing,
   `results/arm_demo_2026-11-16/merged_squared.ply`, mm).
 - Firmware lives in github.com/hunknown9/ME470-control
-  (`firmware/stepper_bench_test`), not here.
+  (`firmware/stepper_control`), not here.
 
 ## Conventions
 Code, comments and docs in English; talk to the user in Korean with technical

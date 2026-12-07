@@ -1,4 +1,4 @@
-"""A stand-in for the Teensy's serial port that answers like stepper_bench_test.ino v18/v19/v20.
+"""A stand-in for the Teensy's serial port that answers like stepper_bench_test.ino v18/v19/v20 and stepper_control.ino v21.
 
 No hardware: it only prints the lines the sketch would print, on a faster clock.
 """
@@ -91,7 +91,8 @@ class FakeTeensy:
         elif cmd == "pos":
             self._position()
         else:
-            self._print(f"Stepper bench test ({self.version}). Waypoints, J1 + J2 together: ...")
+            name = "Stepper control" if int(self.version[1:]) >= 21 else "Stepper bench test"
+            self._print(f"{name} ({self.version}). Waypoints, J1 + J2 together: ...")
 
     def _stopped(self, seconds: float) -> bool:
         if self._in.wait(seconds):

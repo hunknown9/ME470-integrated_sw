@@ -293,3 +293,12 @@ def test_smooth_profile_shape():
         assert abs(v[0]) < 1e-3 * v.max() + 1e-9 and abs(v[-1]) < 1e-2 * v.max() + 1e-9
         assert v.max() == pytest.approx(peak_share_speed(T), rel=1e-3)
         assert 0 < accel_time(T) <= T / 2
+
+
+def test_both_sketch_banners_give_the_version():
+    """stepper_bench_test.ino (up to v20) and stepper_control.ino (v21+, renamed 2026-12-06)."""
+    from scanner.robot.teensy import parse_line
+    for line, version in (("Stepper bench test (v20). Waypoints, J1 + J2 together: ...", "v20"),
+                          ("Stepper control (v21). Waypoints, J1 + J2 together: ...", "v21")):
+        event = parse_line(line)
+        assert event.kind == "hello" and event.version == version

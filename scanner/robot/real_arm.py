@@ -37,7 +37,7 @@ MOVE_TIMEOUT_MARGIN_S = 5.0
 # as arrived within 0.5 motor deg. A move starting from there is checked from the limit itself
 # when the joint is past it by at most this much (the CAN chain itself tolerates 1 deg).
 START_SLACK_DEG = 1.0
-NEEDED_SKETCH = 20     # stepper_bench_test.ino v20: goto, J1 -90..90, J2 -65..85 (v19 had J1 +-45, J2 max 80)
+NEEDED_SKETCH = 20     # stepper_control.ino v20+ (stepper_bench_test.ino up to v20): goto, J1 -90..90, J2 -65..85 (v19 had J1 +-45, J2 max 80)
 HELP = "help"          # any unknown command: the sketch prints its help, first line has the version
 UPDATE_MS = 50
 
@@ -130,7 +130,7 @@ class RealArm(ArmBackend):
             return
         if _version(self.teensy_version) < NEEDED_SKETCH:
             self.failed.emit(f"The Teensy sketch is {self.teensy_version or 'unknown'}; the app needs "
-                             "v20 (goto, J1 +-90, J2 up to 85). Upload stepper_bench_test.ino v20.")
+                             "v20 (goto, J1 +-90, J2 up to 85). Upload firmware/stepper_control/stepper_control.ino.")
             self.teensy.send(HELP)     # ask again, in case the answer was missed
             return
         self.teensy.send(CMD_POSITION)
