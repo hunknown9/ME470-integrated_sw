@@ -39,16 +39,12 @@ Explain steps to the user in plain words; they are not a software person.
 - `config/robot.toml`: every arm parameter (DH, limits, speeds, camera, scene, poses).
 - `scanner/arm/`: model loading, FK/IK (closed form, checked against MATLAB CRS_FK via
   `tools/gen_fk_reference.m`), synchronised trajectories, safety checks, `ArmBackend`
-  (interface) + `SimArm` + `ScanRunner`. `scanner/ui/sim_window.py`: simulator
-  (`python -m scanner.app sim`). Docs: `docs/simulator.md`.
+  (interface) + `SimArm` + `ScanRunner` (the Scan Path preview uses `SimArm`). The developer
+  simulator (`scanner.app sim`, auto view planning) was removed on 2026-12-06: scans use the
+  predefined pose files.
 - `tools/hand_eye_plan.py` (poses, math only) + `tools/hand_eye_run.py` (MOVES THE ARM, the user runs it):
   checkerboard hand-eye calibration, see `docs/robot_control.md`.
-- `scanner/arm/coverage.py` + `tools/placement_study.py`: which object faces the reachable
-  views see, per object distance (used to choose the object placement).
-- `scanner/arm/candidates.py`: grid of candidate views on the scan sphere ([candidates]),
-  shown as clickable dots in the simulator. `scanner/arm/planning.py`: covering-cube edge ->
-  fitted scan sphere -> chosen scan poses ("Plan views for this cube"). Developer tool
-  only: the team chose predefined poses per size instead (2026-12-03).
+- `scanner/arm/coverage.py`: which object patches the views see (Scan Path colouring).
 - Operator window (`scanner/ui/main_window.py`, layout of 2026-12-05): black backdrop, the
  Windows title bar coloured to match (`match_title_bar`, Windows 11; title "3D Reconstruction
  Software", icon `assets/icons/app.png`), then two rounded "islands", each under

@@ -25,9 +25,6 @@ from ..arm.model import ArmModel
 from ..arm.safety import arm_points
 from ..arm.waypoints import INCH_MM, SizeRange, WaypointTable, load_waypoints, scene_for_range
 from .cloud_view import CursorGLViewWidget
-from .sim_window import (ARM_COLOUR, BOX_COLOUR, CAMERA_COLOUR, COUNT_COLOURS, CURRENT_SEEN_COLOUR,
-                         GRAZING_SHADE, JOINT_COLOUR, SPHERE_COLOUR, _box_edges, _frustum,
-                         _sphere_lines)
 from .theme import (GREEN, PRIMARY_TEXT, RED, TEXT_FAINT, VIEWER_BG, set_icon, ComboBox, LegendOverlay, Section, mono_font, pin,
                     set_role, set_variant, swatch)
 
@@ -63,6 +60,16 @@ CAM_AXIS_COLOURS = np.array([[0.9, 0.25, 0.25, 1.0], [0.3, 0.8, 0.3, 1.0], [0.35
 # housing to the back, connectors included). The lens point of the model is the front face.
 CAM_BODY_MM = (83.2, 60.0, 60.0)     # depth (along -X), width (Y), height (Z)
 CAM_BODY_COLOUR = (0.45, 0.45, 0.48, 1.0)
+ARM_COLOUR = (0.85, 0.85, 0.9, 1.0)
+JOINT_COLOUR = (1.0, 0.75, 0.2, 1.0)
+CAMERA_COLOUR = (0.3, 0.85, 1.0, 1.0)
+BOX_COLOUR = (0.9, 0.45, 0.3, 1.0)
+SPHERE_COLOUR = (0.5, 0.5, 0.6, 0.35)
+CURRENT_SEEN_COLOUR = (0.3, 0.85, 1.0, 1.0)
+GRAZING_SHADE = 0.45      # brightness of patches scanned only at a grazing angle
+# Object patches: colour by how many views see the patch clearly (index = count, last = more)
+COUNT_COLOURS = np.array([(0.22, 0.22, 0.25, 1.0), (0.95, 0.75, 0.15, 1.0),
+                          (0.55, 0.85, 0.30, 1.0), (0.15, 0.65, 0.30, 1.0)], np.float32)
 PICK_PX = 16                  # a click this close to a view dot (screen pixels) selects it
 PREVIEW_SPEEDS = (1.0, 5.0, 10.0, 25.0)
 DEFAULT_PREVIEW_SPEED = 10.0
@@ -676,6 +683,39 @@ class ScanPlan(QtCore.QObject):
 
     def shutdown(self) -> None:
         self.stop()
+
+
+def _box_edges(lo, size) -> np.ndarray:
+    hi = lo + size
+    c = np.array([[x, y, z] for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])])
+    pairs = [(0, 1), (2, 3), (4, 5), (6, 7), (0, 2), (1, 3), (4, 6), (5, 7), (0, 4), (1, 5), (2, 6), (3, 7)]
+    return np.array([c[i] for p in pairs for i in p], dtype=np.float32)
+
+
+def _sphere_lines(centre, radius, n_lat=7, n_lon=12, steps=48) -> np.ndarray:
+    pts = []
+    t = np.linspace(0, 2 * np.pi, steps + 1)
+    for lat in np.linspace(-np.pi / 2, np.pi / 2, n_lat + 2)[1:-1]:
+        ring = np.column_stack([np.cos(lat) * np.cos(t), np.cos(lat) * np.sin(t), np.full_like(t, np.sin(lat))])
+        pts += [p for i in range(steps) for p in (ring[i], ring[i + 1])]
+    for lon in np.linspace(0, np.pi, n_lon // 2, endpoint=False):
+        u = np.linspace(-np.pi / 2, np.pi / 2, steps // 2 + 1)
+        for sgn in (1, -1):
+            arc = np.column_stack([sgn * np.cos(u) * np.cos(lon), sgn * np.cos(u) * np.sin(lon), np.sin(u)])
+            pts += [p for i in range(len(u) - 1) for p in (arc[i], arc[i + 1])]
+    return (np.array(pts) * radius + centre).astype(np.float32)
+
+
+def _frustum(T_cam: np.ndarray, fov_deg, length: float) -> np.ndarray:
+    hx, hy = (length * math.tan(math.radians(f / 2)) for f in fov_deg)
+    corners = [np.array([sx * hx, sy * hy, length]) for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+    o = np.zeros(3)
+    local = []
+    for i, c in enumerate(corners):
+        local += [o, c, c, corners[(i + 1) % 4]]
+    local += [o, np.array([0, -hy * 0.6, 0])]    # small tick = image "up"
+    pts = np.array(local)
+    return (pts @ T_cam[:3, :3].T + T_cam[:3, 3]).astype(np.float32)
 
 
 def camera_body_lines(T_cam: np.ndarray, size_mm) -> np.ndarray:

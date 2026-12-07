@@ -87,13 +87,6 @@ E-STOP is a software stop over USB: keep a hand on the power switch.
 .venv\Scripts\python -m scanner.app --simulate --fused-cloud demo\fused_cloud.ply
 ```
 
-## Arm simulator
-
-`python -m scanner.app sim` opens the 6-DOF arm in 3D: pick a pose or solve IK for a
-point on the scan sphere and watch the arm move on a synchronised joint trajectory, run
-the scan sequence, E-STOP with Esc. Every parameter is in `config/robot.toml`. Details:
-[docs/simulator.md](docs/simulator.md).
-
 ### Live preview
 
 * **Intensity**: the reflected illumination, shown like a greyscale photo. Use
@@ -165,8 +158,6 @@ interface as `HeliosCamera`.
 scanner/
   camera/        arena_api wrapper: open, configure, trigger, decode, save
   robot/         serial link to the Teensy (teensy.py); FK, pose readback to do
-  calibration/   hand-eye calibration with OpenCV                (to do)
-  processing/    Open3D crop, filter, ICP, merge                 (to do)
   ui/            live preview, robot scan box, fused-cloud viewer
   app.py         command-line entry point; scan orchestration later
 data/            captures, not committed

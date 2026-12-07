@@ -59,23 +59,6 @@ patch_mm = 20.0               # face patch size
 elevation_step_deg = 5.0      # scan-sphere grid
 azimuth_step_deg = 10.0
 
-[candidates]
-# Candidate views on the scan sphere, shown as dots in the simulator (click one to select it,
-# Go to move there). Each is checked against the joint limits and the [scene] box, which
-# should be the largest object to scan, so the candidates are safe for smaller objects.
-elevations_deg = [5.0, 15.0, 25.0, 35.0, 45.0, 55.0, 65.0, 75.0, 90.0]   # 90 = one point on top
-azimuth_step_deg = 15.0       # 0 = far side of the object, 180 = the side facing the robot
-roll_step_deg = 10.0          # camera roll search step for the IK (smaller = slower, finds more)
-
-[planning]
-# "Plan views" in the simulator: enter the edge of a cube that covers the object with some
-# margin; the scan sphere is fitted to it and views are chosen from the candidate grid.
-# Defaults chosen by Claude (2026-11-24), not measured: change freely.
-camera_to_surface_mm = 500.0  # user, 2026-11-23: camera 0.5 m from the face it looks at
-max_views = 8                 # at most this many scan poses
-min_gain = 0.03               # stop when no view adds this much (fraction of the cube surface)
-min_overlap = 0.2             # each view after the first shares this much of what it scans with earlier views
-
 [safety]
 # Checked along every planned move before it runs (simulator and, later, the real arm).
 table_clearance_mm = 30.0     # links and camera must stay this far above the table (from J2 on)

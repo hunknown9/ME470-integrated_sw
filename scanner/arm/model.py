@@ -46,15 +46,6 @@ class ArmModel:
     # [coverage]: when a box patch counts as seen clearly
     max_incidence_deg: float = 90.0
     good_incidence_deg: float = 60.0
-    # [candidates]: grid of candidate views on the scan sphere
-    cand_elevations: tuple[float, ...] = (5.0, 15.0, 25.0, 35.0, 45.0, 55.0, 65.0, 75.0, 90.0)
-    cand_azimuth_step: float = 15.0
-    cand_roll_step: float = 10.0
-    # [planning]
-    camera_to_surface: float = 500.0
-    plan_max_views: int = 8
-    plan_min_gain: float = 0.03
-    plan_min_overlap: float = 0.2
     patch_mm: float = 20.0
     # [waypoints]: predefined scan poses per object size, and where that file puts the object
     waypoint_file: Path | None = None
@@ -91,7 +82,6 @@ def load_model(path: Path | str | None = None) -> ArmModel:
     rad = np.radians
     dh, j, cam, sc, sf = c["dh"], c["joints"], c["camera"], c["scene"], c.get("safety", {})
     sim, scan, cov = c.get("sim", {}), c.get("scan", {}), c.get("coverage", {})
-    cand, plan = c.get("candidates", {}), c.get("planning", {})
     wp = c.get("waypoints", {})
     wp_set = ""
     if "use" in wp:    # [waypoints.sets.<name>]: file + object position; "use" picks one
@@ -125,13 +115,6 @@ def load_model(path: Path | str | None = None) -> ArmModel:
         source=path,
         max_incidence_deg=float(cov.get("max_incidence_deg", 90.0)),
         good_incidence_deg=float(cov.get("good_incidence_deg", 60.0)),
-        cand_elevations=tuple(float(e) for e in cand.get("elevations_deg", ArmModel.cand_elevations)),
-        cand_azimuth_step=float(cand.get("azimuth_step_deg", 15.0)),
-        cand_roll_step=float(cand.get("roll_step_deg", 10.0)),
-        camera_to_surface=float(plan.get("camera_to_surface_mm", 500.0)),
-        plan_max_views=int(plan.get("max_views", 8)),
-        plan_min_gain=float(plan.get("min_gain", 0.03)),
-        plan_min_overlap=float(plan.get("min_overlap", 0.2)),
         patch_mm=float(cov.get("patch_mm", 20.0)),
         waypoint_file=wp_file,
         wp_object_xy=(float(wp.get("object_x_mm", 1000.0)), float(wp.get("object_y_mm", 0.0))),

@@ -54,7 +54,7 @@ working_distance_mm = 800.0             # drawn length of the view cone (reaches
 # Largest object: 11 in cube on the table, placed as in the teammate's Sphere_MultiPose.m
 # (commit 5bf19cf): centre x = 1000 (obj_dist), scan radius = edge + 500 = 779.4.
 # The operator app moves this box to the selected size range (see [waypoints]).
-# Before 2026-12-04: centre x 925, radius 639.7 (500 mm from the face, tools/placement_study.py).
+# Before 2026-12-04: centre x 925, radius 639.7 (500 mm from the face, placement study).
 table_z_mm = 0.0
 object_box_min_mm = [860.3, -139.7, 0.0]
 object_box_size_mm = [279.4, 279.4, 279.4]
@@ -62,34 +62,17 @@ scan_center_mm = [1000.0, 0.0, 139.7]
 scan_radius_mm = 779.4
 
 [coverage]
-# Which parts of the object box the camera scans (simulator colouring, placement study).
+# Which parts of the object box the camera scans (Scan Path colouring).
 # A patch is scanned when it is inside the field of view and faces the camera within
 # max_incidence_deg of its normal (90 = any patch facing the camera, as the sensor sees it).
 # good_incidence_deg: views steeper than this count as "clear" (less grazing, less noise);
-# used for the darker/brighter shading and by tools/placement_study.py. Defaults chosen by
+# used for the darker/brighter shading in Scan Path. Defaults chosen by
 # Claude (2026-11-23), not measured: change freely.
 max_incidence_deg = 90.0
 good_incidence_deg = 60.0
 patch_mm = 20.0               # face patch size
 elevation_step_deg = 5.0      # scan-sphere grid
 azimuth_step_deg = 10.0
-
-[candidates]
-# Candidate views on the scan sphere, shown as dots in the simulator (click one to select it,
-# Go to move there). Each is checked against the joint limits and the [scene] box, which
-# should be the largest object to scan, so the candidates are safe for smaller objects.
-elevations_deg = [5.0, 15.0, 25.0, 35.0, 45.0, 55.0, 65.0, 75.0, 90.0]   # 90 = one point on top
-azimuth_step_deg = 15.0       # 0 = far side of the object, 180 = the side facing the robot
-roll_step_deg = 10.0          # camera roll search step for the IK (smaller = slower, finds more)
-
-[planning]
-# "Plan views" in the simulator: enter the edge of a cube that covers the object with some
-# margin; the scan sphere is fitted to it and views are chosen from the candidate grid.
-# Defaults chosen by Claude (2026-11-24), not measured: change freely.
-camera_to_surface_mm = 500.0  # user, 2026-11-23: camera 0.5 m from the face it looks at
-max_views = 8                 # at most this many scan poses
-min_gain = 0.03               # stop when no view adds this much (fraction of the cube surface)
-min_overlap = 0.2             # each view after the first shares this much of what it scans with earlier views
 
 [safety]
 # Checked along every planned move before it runs (simulator and, later, the real arm).
@@ -198,8 +181,7 @@ object_y_mm = 0.0
 
 [scan]
 dwell_s = 7.0                 # wait at each scan pose (camera capture); 7 s (user 2026-12-06; was 5, then 10)
-# The operator app scans the [waypoints] file. This order is for the developer simulator
-# (python -m scanner.app sim). The hand-made poses of 2026-11-23 (front_top, front_left, ...)
+# The operator app scans the [waypoints] file; `order` is unused (kept empty). The hand-made poses of 2026-11-23 (front_top, front_left, ...)
 # were computed for the old camera model (-x6, x = 925) and were removed on 2026-12-04.
 order = []
 

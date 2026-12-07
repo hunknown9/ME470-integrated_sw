@@ -4,7 +4,6 @@
     python -m scanner.app --simulate      live preview from the simulated camera
     python -m scanner.app list            list the cameras on the network
     python -m scanner.app capture         save one triggered frame and exit
-    python -m scanner.app sim             arm simulator (config/robot.toml), no hardware
 
 The operator window has a Robot box: it connects to the Teensy (J1/J2, sketch v19)
 and the Damiao CAN board (J3..J6) and runs the scan views ticked in Scan views
@@ -57,12 +56,6 @@ def build_parser() -> argparse.ArgumentParser:
                          help="also have the Arena SDK write the frame to a PLY file")
 
     commands.add_parser("list", help="list the cameras on the network")
-    sim = commands.add_parser("sim", help="arm simulator (no hardware)")
-    sim.add_argument("--config", type=Path, help="robot parameters (default: config/robot.toml)")
-    sim.add_argument("--duration", type=float, metavar="SECONDS",
-                     help="close the window automatically after this long")
-    sim.add_argument("--screenshot", type=Path, metavar="PNG",
-                     help="with --duration, save the window to this image before closing")
     return parser
 
 
@@ -115,12 +108,6 @@ def command_preview(args) -> int:
                        robot_port=args.robot_port, can_port=args.can_port)
 
 
-def command_sim(args) -> int:
-    from .ui.sim_window import run_sim
-
-    return run_sim(args.config, screenshot=args.screenshot, duration_s=args.duration)
-
-
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     # The live preview is the default command.
@@ -130,7 +117,7 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     logging.getLogger("OpenGL").setLevel(logging.WARNING)
     command = {"preview": command_preview, "capture": command_capture,
-               "list": command_list, "sim": command_sim}[args.command]
+               "list": command_list}[args.command]
     try:
         return command(args)
     except CameraError as exc:

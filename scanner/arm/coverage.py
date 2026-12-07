@@ -1,6 +1,6 @@
 """Which faces of the object box the camera can see from the reachable scan-sphere views.
 
-Used to choose where to place the object (``tools/placement_study.py``). The object is
+Used by Scan Path to colour the object by how many views see each patch. The object is
 the ``[scene]`` box; its five outer faces (not the bottom, which sits on the table) are
 cut into square patches. A patch counts as seen from a view when it is inside the
 camera's field of view, faces the camera, and the angle between its normal and the line
@@ -11,52 +11,14 @@ the camera is not hidden by another part of the box. Occlusion by the arm is not
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, replace
 
 import numpy as np
 
-from .kinematics import camera_pose, ik_look_at, sphere_point
 from .model import ArmModel
-from .safety import pose_problems
 
 # Faces of the box: name, outward normal. "front" faces the robot (-x), "back" is the far side.
 FACES = [("front (robot side)", (-1, 0, 0)), ("back (far side)", (1, 0, 0)),
          ("left (+y)", (0, 1, 0)), ("right (-y)", (0, -1, 0)), ("top", (0, 0, 1))]
-
-
-@dataclass
-class View:
-    elevation_deg: float
-    azimuth_deg: float
-    q: np.ndarray            # joint angles, rad
-    T_base_cam: np.ndarray
-
-
-def object_at(m: ArmModel, center_x: float, radius: float | None = None) -> ArmModel:
-    """Copy of the model with the box (and the scan sphere around it) moved along x."""
-    c = m.scan_center.copy()
-    c[0] = center_x
-    box_min = m.box_min + (c - m.scan_center)
-    return replace(m, scan_center=c, box_min=box_min,
-                   scan_radius=m.scan_radius if radius is None else float(radius))
-
-
-def reachable_views(m: ArmModel, elevation_step_deg: float = 5.0,
-                    azimuth_step_deg: float = 10.0, roll_step_deg: float = 10.0) -> list[View]:
-    """Sphere points the camera can reach looking at the scan centre, within the joint
-    limits and the table / object clearances (first such IK solution for each point)."""
-    views = []
-    for e in np.arange(elevation_step_deg / 2, 90.0, elevation_step_deg):
-        for a in np.arange(0.0, 360.0, azimuth_step_deg):
-            p = sphere_point(m, e, a)
-            if p[2] < m.table_z + m.table_clearance:
-                continue
-            for q in ik_look_at(m, p, m.scan_center, None, roll_step_deg=roll_step_deg):
-                if not pose_problems(m, q):
-                    views.append(View(float(e), float(a), q, camera_pose(m, q)))
-                    break
-    return views
-
 
 def face_patches(m: ArmModel, patch_mm: float = 20.0):
     """Patch centres and normals for each face: list of (name, points (n, 3), normal)."""
@@ -77,7 +39,6 @@ def face_patches(m: ArmModel, patch_mm: float = 20.0):
         out.append((name, pts, n))
     return out
 
-
 def patch_quads(m: ArmModel, patch_mm: float = 20.0, shrink: float = 0.9, lift_mm: float = 0.5):
     """Corner points (n, 4, 3) of every patch, in the order of ``face_patches`` (faces
     concatenated), shrunk a little and lifted off the face for drawing."""
@@ -92,7 +53,6 @@ def patch_quads(m: ArmModel, patch_mm: float = 20.0, shrink: float = 0.9, lift_m
         quads.append(np.stack([c - du - dv, c + du - dv, c + du + dv, c - du + dv], axis=1))
     return np.concatenate(quads)
 
-
 def seen_counts(m: ArmModel, camera_poses, patch_mm: float | None = None,
                 max_incidence_deg: float | None = None) -> dict[str, np.ndarray]:
     """For each face, how many of ``camera_poses`` (4x4 T_base_cam) see each patch clearly."""
@@ -105,7 +65,6 @@ def seen_counts(m: ArmModel, camera_poses, patch_mm: float | None = None,
             cnt += seen_from(m, T, pts, n, max_inc)
         out[name] = cnt
     return out
-
 
 def best_view_cos(m: ArmModel, camera_poses, patch_mm: float | None = None,
                   max_incidence_deg: float | None = None) -> dict[str, np.ndarray]:
@@ -123,12 +82,10 @@ def best_view_cos(m: ArmModel, camera_poses, patch_mm: float | None = None,
         out[name] = best
     return out
 
-
 def view_cos(m: ArmModel, T_base_cam: np.ndarray, pts: np.ndarray, normal: np.ndarray) -> np.ndarray:
     """Cosine of the angle between each patch normal and the line to the camera."""
     to_cam = T_base_cam[:3, 3] - pts
     return (to_cam @ normal) / np.linalg.norm(to_cam, axis=1)
-
 
 def seen_from(m: ArmModel, T_base_cam: np.ndarray, pts: np.ndarray, normal: np.ndarray,
               max_incidence_deg: float) -> np.ndarray:
@@ -142,15 +99,3 @@ def seen_from(m: ArmModel, T_base_cam: np.ndarray, pts: np.ndarray, normal: np.n
     cos_inc = view_cos(m, T_base_cam, pts, normal)
     limit = max(math.cos(math.radians(max_incidence_deg)), 1e-6)    # 90 deg: must face the camera
     return in_fov & (cos_inc >= limit)
-
-
-def face_coverage(m: ArmModel, views: list[View], patch_mm: float = 20.0,
-                  max_incidence_deg: float = 60.0) -> dict[str, float]:
-    """Fraction (0..1) of each face seen clearly from at least one of ``views``."""
-    result = {}
-    for name, pts, n in face_patches(m, patch_mm):
-        seen = np.zeros(len(pts), bool)
-        for v in views:
-            seen |= seen_from(m, v.T_base_cam, pts, n, max_incidence_deg)
-        result[name] = float(seen.mean())
-    return result
