@@ -63,11 +63,13 @@ class ScanRecorder(QtCore.QObject):
         self.saved = []
         self.folder = self.capture_dir / f"scan_{datetime.now():%Y%m%d_%H%M%S}"
         self.folder.mkdir(parents=True, exist_ok=True)
-        (self.folder / "job.json").write_text(json.dumps(self._job(), indent=1))
+        (self.folder / "job.json").write_text(json.dumps(self._job(runner.arm.model), indent=1))
         runner.arrived_at.connect(self._on_arrived)
         self.message.emit(f"scan folder {self.folder}")
 
-    def _job(self) -> dict:
+    def _job(self, scene) -> dict:
+        """job.json; "object" {length, width, height} is always written (the pipeline needs it for
+        the crop): from the Scan Path sizes, else the box of the model the arm checks against."""
         job = {"units": "mm", "name": self.folder.name, "footprint": "box",
                "placement_tolerance_mm": 10.0, "output_voxel_mm": 1.0,
                "_note": "written by the operator app; tolerance and voxel are the pipeline template defaults"}
@@ -80,6 +82,11 @@ class ScanRecorder(QtCore.QObject):
             model = plan.base_model
             job["waypoint_set"] = model.waypoint_set
             job["object_centre_xy_mm"] = list(model.wp_object_xy)
+        else:
+            size = [round(float(v), 2) for v in scene.box_size]
+            job["object"] = {"length": size[0], "width": size[1], "height": size[2]}
+            centre = scene.box_min + scene.box_size / 2
+            job["object_centre_xy_mm"] = [round(float(centre[0]), 2), round(float(centre[1]), 2)]
         return job
 
     def _on_arrived(self, index: int, name: str, q_from) -> None:

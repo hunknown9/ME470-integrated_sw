@@ -200,3 +200,33 @@ def test_finish_shows_the_fused_cloud(tmp_path):
         app.processEvents()
     finally:
         window.close()
+
+
+def test_job_json_always_has_the_object(tmp_path):
+    """Without a scan plan the recorder still writes "object" (the pipeline crops with it)."""
+    import json
+    import types
+
+    from PySide6 import QtCore
+
+    from scanner.arm import load_model
+    from scanner.ui.scan_recorder import ScanRecorder
+
+    class Acq(QtCore.QObject):
+        tagged_capture_saved = QtCore.Signal(object, object)
+        tagged_capture_failed = QtCore.Signal(object, str)
+
+    QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    m = load_model()
+
+    class Runner(QtCore.QObject):
+        arrived_at = QtCore.Signal(int, str, object)
+
+    runner = Runner()
+    runner.arm = types.SimpleNamespace(model=m)
+    rec = ScanRecorder(Acq(), tmp_path, scan_plan=None)
+    rec.start(runner)
+    job = json.loads((rec.folder / "job.json").read_text())
+    assert job["object"] == {"length": pytest.approx(m.box_size[0]), "width": pytest.approx(m.box_size[1]),
+                             "height": pytest.approx(m.box_size[2])}
+    assert job["object_centre_xy_mm"] == pytest.approx(list(m.box_min[:2] + m.box_size[:2] / 2))
