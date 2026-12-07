@@ -257,7 +257,21 @@ def test_views_with_a_problem_cannot_be_ticked(tmp_path):
     from PySide6 import QtCore
     from scanner.ui.scan_plan import ScanPlan
 
-    plan = ScanPlan(load_model(_model_with_set(tmp_path, "p8m")))   # p8m 2 in has such a view
+    import re
+
+    # No shipped set has such a view any more: copy p8m and tilt the 2 in view 1 down (J2 + 10 deg).
+    cfg = _model_with_set(tmp_path, "p8m")
+    src = cfg.parent.parent / "p8m_bad.csv"
+    lines = (DEFAULT_CONFIG.parent / "scan_waypoints_p8m.csv").read_text().splitlines()
+    for n, line in enumerate(lines):
+        cells = line.split(",")
+        if cells[:2] == ["2", "2"]:
+            cells[2] = repr(float(cells[2]) + 10.0)
+            lines[n] = ",".join(cells)
+    src.write_text("\n".join(lines) + "\n")
+    cfg.write_text(re.sub(r'(?m)^file = "[^"]*scan_waypoints_p8m.csv"', f'file = "{src.as_posix()}"',
+                          cfg.read_text()))
+    plan = ScanPlan(load_model(cfg))
     try:
         plan.set_object_size_mm(2.0 * INCH_MM)
         bad = [i for i, p in enumerate(plan.problems) if p]
@@ -323,8 +337,8 @@ def test_camera_body_is_a_box_behind_the_lens():
     assert lengths == [60.0] * 8 + [83.2] * 4
 
 
-@pytest.mark.parametrize("pose_set", ["1m", "1m_j2m2p5"])
-def test_the_1m_sets_pass_every_check(pose_set, tmp_path):
+@pytest.mark.parametrize("pose_set", ["1m", "1m_j2m2p5", "p8m", "p8m_j2m2p5"])
+def test_the_shipped_sets_pass_every_check(pose_set, tmp_path):
     """As the app runs a scan: no view with a pose problem, and no refused move on the way
     zero -> view 1 -> ... -> zero (30 mm table / object clearance), for every size."""
     from scanner.arm import pose_problems
