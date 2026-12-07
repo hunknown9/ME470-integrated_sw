@@ -257,7 +257,7 @@ def test_views_with_a_problem_cannot_be_ticked(tmp_path):
     from PySide6 import QtCore
     from scanner.ui.scan_plan import ScanPlan
 
-    plan = ScanPlan(load_model(_model_with_set(tmp_path, "1m")))   # the 1m set has such a view
+    plan = ScanPlan(load_model(_model_with_set(tmp_path, "p8m")))   # p8m 2 in has such a view
     try:
         plan.set_object_size_mm(2.0 * INCH_MM)
         bad = [i for i, p in enumerate(plan.problems) if p]
@@ -321,3 +321,21 @@ def test_camera_body_is_a_box_behind_the_lens():
     assert np.allclose(np.abs(rel[:, 1]), 30.0, atol=1e-3)
     lengths = sorted(np.round(np.linalg.norm(seg[1::2] - seg[::2], axis=1), 2))
     assert lengths == [60.0] * 8 + [83.2] * 4
+
+
+@pytest.mark.parametrize("pose_set", ["1m", "1m_j2m2p5"])
+def test_the_1m_sets_pass_every_check(pose_set, tmp_path):
+    """As the app runs a scan: no view with a pose problem, and no refused move on the way
+    zero -> view 1 -> ... -> zero (30 mm table / object clearance), for every size."""
+    from scanner.arm import pose_problems
+    from scanner.arm.safety import move_problems
+    from scanner.arm.trajectory import plan_move
+    m = load_model(_model_with_set(tmp_path, pose_set))
+    t = load_waypoints(m.waypoint_file)
+    for r in t.ranges:
+        s = scene_for_range(m, r)
+        qs = t.poses[r.size_in]
+        assert not [i for i, q in enumerate(qs) if pose_problems(s, q)], r.size_in
+        seq = [np.zeros(6), *qs, np.zeros(6)]
+        for k, (a, b) in enumerate(zip(seq, seq[1:])):
+            assert not move_problems(s, plan_move(a, b, s.v_max, s.a_max)), (r.size_in, k)

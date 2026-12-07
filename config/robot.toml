@@ -160,6 +160,10 @@ use = "1m_j2m2p5"
 standoff_mm = 500.0
 
 [waypoints.sets.1m]
+# Edited by Claude 2026-12-07 (user) after MATLAB, so every view and move passes the app checks:
+# 2.0 in views 5 and 8 raised 1 deg on the sphere (camera was 25 mm above the table, limit 30);
+# 2.5 in views reordered (old 4, 1, 8, 6, 3, 2, 5, 7: the old view 4 -> 5 move swept the wrist
+# near the table). Re-apply after regenerating from MATLAB (test_the_1m_sets_pass_every_check).
 file = "config/scan_waypoints_1m.csv"     # object centre 1 m from the robot (J1 axis)
 object_x_mm = 1000.0
 object_y_mm = 0.0
