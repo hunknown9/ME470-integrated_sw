@@ -382,7 +382,8 @@ class RobotPanel(QtWidgets.QWidget):
     def _start_scan(self, views) -> None:
         self.arm.model = self.scan_plan.scene            # safety checks against this object
         poses = views + [("home", np.zeros(6))]
-        self.runner = ScanRunner(self.arm, poses, self.model.dwell_s, self)
+        self.runner = ScanRunner(self.arm, poses, self.model.dwell_s, self,
+                                 capture_at_s=self.model.capture_at_s)
         self.runner.progress.connect(self._on_progress)
         self.runner.finished.connect(self._on_scan_finished)
         self._follow(True)

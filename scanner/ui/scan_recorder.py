@@ -12,7 +12,8 @@ File number = plan view number - 1 (view 3 of the Scan Path list -> view_002), s
 maps to the same waypoint. system.json (hand-eye, table plane) is not written here: it belongs to
 the cell and comes from the pipeline side.
 
-At each view: the runner holds the arm, the recorder waits SETTLE_S, reads the measured joints,
+At each view: the runner holds the arm, the recorder waits the runner's capture_at_s ([scan]
+capture_at_s, 6 s of a 7.5 s dwell: just before the next move), reads the measured joints,
 asks the camera thread for the next frame with the robot state as extra JSON keys, and releases
 the runner when the files are written (or after TIMEOUT_S / a failure, with a message: the scan
 goes on).
@@ -29,7 +30,6 @@ from PySide6 import QtCore
 
 from ..arm.view_record import view_record
 
-SETTLE_S = 1.0          # after arrival, before the frame (the arm and the belts settle)
 TIMEOUT_S = 15.0        # no frame saved by then: go on without it
 
 
@@ -95,7 +95,7 @@ class ScanRecorder(QtCore.QObject):
             return
         runner.hold()
         speed = getattr(runner.arm, "speed_factor", 1.0)
-        QtCore.QTimer.singleShot(int(1000 * SETTLE_S / speed),
+        QtCore.QTimer.singleShot(int(1000 * runner.capture_at_s / speed),
                                  lambda: self._capture(runner, name, q_from))
 
     def _capture(self, runner, name: str, q_from) -> None:

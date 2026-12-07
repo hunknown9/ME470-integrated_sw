@@ -143,9 +143,10 @@ class ScanRunner(QtCore.QObject):
     arrived_at = QtCore.Signal(int, str, object)   # pose index, name, joints at the move's start
 
     def __init__(self, arm: ArmBackend, poses: list[tuple[str, np.ndarray]], dwell_s: float,
-                 parent=None):
+                 parent=None, capture_at_s: float = 1.0):
         super().__init__(parent)
         self.arm, self.poses, self.dwell_s = arm, poses, dwell_s
+        self.capture_at_s = capture_at_s    # when a capture listener asks for the frame (after arrival)
         self.index = -1
         self.running = False
         self.paused = False

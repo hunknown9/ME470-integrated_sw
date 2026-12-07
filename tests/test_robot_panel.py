@@ -47,7 +47,7 @@ def make_window(tmp_path, hardware=None, fused_cloud=None):
     plan = window.scan_plan
     plan.base_model = replace(plan.base_model, v_max=plan.base_model.v_max * 2,
                               a_max=plan.base_model.a_max * 2)
-    panel.model = replace(panel.model, dwell_s=0.05)
+    panel.model = replace(panel.model, dwell_s=0.05, capture_at_s=0.02)
     panel.arm.hw = replace(panel.arm.hw, teensy_pulses_per_deg=(0.5, 0.5))
     plan.set_object_size_mm(4.5 * INCH_MM)
     return app, window, panel, teensy, motors

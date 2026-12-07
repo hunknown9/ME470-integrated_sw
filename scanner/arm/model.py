@@ -47,6 +47,7 @@ class ArmModel:
     max_incidence_deg: float = 90.0
     good_incidence_deg: float = 60.0
     patch_mm: float = 20.0
+    capture_at_s: float = 1.0      # [scan]: capture this long after arriving at a view
     # [waypoints]: predefined scan poses per object size, and where that file puts the object
     waypoint_file: Path | None = None
     wp_object_xy: tuple[float, float] = (1000.0, 0.0)
@@ -111,6 +112,7 @@ def load_model(path: Path | str | None = None) -> ArmModel:
         object_clearance=float(sf.get("object_clearance_mm", 0.0)),
         update_hz=float(sim.get("update_hz", 50.0)), speed_factor=float(sim.get("speed_factor", 1.0)),
         dwell_s=float(scan.get("dwell_s", 5.0)), scan_order=list(scan.get("order", [])),
+        capture_at_s=float(scan.get("capture_at_s", 1.0)),
         poses={name: rad(np.array(v, float)) for name, v in c.get("poses", {}).items()},
         source=path,
         max_incidence_deg=float(cov.get("max_incidence_deg", 90.0)),
@@ -125,6 +127,8 @@ def load_model(path: Path | str | None = None) -> ArmModel:
                               model.q_min, model.q_max, model.v_max, model.a_max)}
     if sizes != {6}:
         raise ValueError(f"{path}: every [dh] and [joints] list must have 6 entries")
+    if not 0.0 <= model.capture_at_s < model.dwell_s:
+        raise ValueError(f"{path}: [scan] capture_at_s must be at least 0 and below dwell_s")
     if np.any(model.q_min >= model.q_max):
         raise ValueError(f"{path}: each min_deg must be below its max_deg")
     for name, q in model.poses.items():

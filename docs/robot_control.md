@@ -40,7 +40,7 @@ selected size range. Then (`RealArm._execute`):
 | Button | What it does |
 |---|---|
 | Connect | Opens both ports. While connected the CAN encoders are read continuously (motors stay off). |
-| Run scan | Enables J3..J6 if they are off (safe enable, below), then visits the views ticked in Scan views, in order, waiting `[scan] dwell_s` at each, then home. At each view the app saves one capture with the robot state (see Scan folder below). Views with a problem are locked off and never sent. |
+| Run scan | Enables J3..J6 if they are off (safe enable, below), then visits the views ticked in Scan views, in order, waiting `[scan] dwell_s` at each, then home. At each view the app saves one capture, asked for `[scan] capture_at_s` after arrival (6 s of 7.5 s: just before the move), with the robot state (see Scan folder below). Views with a problem are locked off and never sent. |
 | Pause / Resume | Stops at the next view (after its wait) until Resume. |
 | Home | All joints to 0 in one move (enables first if needed). |
 | Release motors | Disables J3..J6: they go limp. Support the arm. |
