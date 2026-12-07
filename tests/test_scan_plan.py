@@ -9,6 +9,9 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from scanner.arm import ScanRunner, SimArm, camera_pose, load_model  # noqa: E402
+from scanner.arm.model import DEFAULT_CONFIG  # noqa: E402
+
+ROOT_CONFIG = DEFAULT_CONFIG.parent
 from scanner.arm.waypoints import (INCH_MM, JOINT_ROWS, POSE_ROWS, load_waypoints,  # noqa: E402
                                    scene_for_range)
 
@@ -47,28 +50,43 @@ def test_size_ranges_pick_the_smallest_cube_that_holds_the_object():
     assert all(len(p) == 8 for p in t.poses.values())
 
 
+def _model_with_set(tmp_path, pose_set):
+    """The config with `use = <pose_set>` (whatever set the real config uses)."""
+    import re
+
+    from scanner.arm.model import DEFAULT_CONFIG
+    text = re.sub(r'(?m)^use = "[^"]*"', f'use = "{pose_set}"', DEFAULT_CONFIG.read_text())
+    cfg = tmp_path / "config" / "robot.toml"
+    cfg.parent.mkdir(exist_ok=True)
+    cfg.write_text(text.replace('file = "config/', f'file = "{DEFAULT_CONFIG.parent.parent}/config/'))
+    return cfg
+
+
 @pytest.mark.parametrize("pose_set", ["1m", "p8m"])
 def test_the_file_poses_aim_the_camera_at_the_cube_centre(pose_set, tmp_path):
     """Each pose set (MATLAB MultiPose_CSV.m with the measured lengths, one per object distance),
     with the config's DH and camera mount, puts the camera on the scan sphere looking at the cube
     centre at that set's object position: the files and the app's model agree."""
-    from scanner.arm.model import DEFAULT_CONFIG
-    text = DEFAULT_CONFIG.read_text()
-    cfg = tmp_path / "config" / "robot.toml"
-    cfg.parent.mkdir()
-    cfg.write_text(text.replace('use = "1m"', f'use = "{pose_set}"').replace(
-        'file = "config/', f'file = "{DEFAULT_CONFIG.parent.parent}/config/'))
-    m = load_model(cfg)
+    m = load_model(_model_with_set(tmp_path, pose_set))
     assert m.waypoint_set == pose_set and m.waypoint_file.name == f"scan_waypoints_{pose_set}.csv"
     _check_aim(m, load_waypoints(m.waypoint_file))
 
 
 def test_an_unknown_pose_set_is_refused(tmp_path):
-    from scanner.arm.model import DEFAULT_CONFIG
-    cfg = tmp_path / "robot.toml"
-    cfg.write_text(DEFAULT_CONFIG.read_text().replace('use = "1m"', 'use = "2m"'))
     with pytest.raises(ValueError, match="2m"):
-        load_model(cfg)
+        load_model(_model_with_set(tmp_path, "2m"))
+
+
+@pytest.mark.parametrize("pose_set", ["1m", "p8m"])
+def test_the_j2_sag_sets_are_the_same_poses_with_j2_minus_2p5(pose_set):
+    """*_j2m2p5 (sag test, 2026-12-06): J2 - 2.5 deg, every other joint unchanged."""
+    a = load_waypoints(ROOT_CONFIG / f"scan_waypoints_{pose_set}.csv")
+    b = load_waypoints(ROOT_CONFIG / f"scan_waypoints_{pose_set}_j2m2p5.csv")
+    assert a.poses.keys() == b.poses.keys()
+    for size in a.poses:
+        for qa, qb in zip(a.poses[size], b.poses[size], strict=True):
+            d = np.degrees(qb - qa)
+            assert np.allclose(d, [0, -2.5, 0, 0, 0, 0], atol=1e-6)
 
 
 def _check_aim(m, t, tol_mm=0.5):
@@ -234,12 +252,12 @@ def test_home_moves_the_simulated_arm_back_to_zero():
         plan.shutdown()
 
 
-def test_views_with_a_problem_cannot_be_ticked():
+def test_views_with_a_problem_cannot_be_ticked(tmp_path):
     app = _app()
     from PySide6 import QtCore
     from scanner.ui.scan_plan import ScanPlan
 
-    plan = ScanPlan(load_model())
+    plan = ScanPlan(load_model(_model_with_set(tmp_path, "1m")))   # the 1m set has such a view
     try:
         plan.set_object_size_mm(2.0 * INCH_MM)
         bad = [i for i, p in enumerate(plan.problems) if p]
@@ -290,3 +308,16 @@ def test_camera_axes_follow_the_up_axis(up, image_up_base):
     assert np.allclose(drawn[0], 100 * T[:3, 2])                    # X out of the lens
     assert np.allclose(drawn[2], 100 * np.array(image_up_base))     # Z up = camera top
     assert np.allclose(np.cross(drawn[0], drawn[1]), 100 * drawn[2])   # right-handed: Y = right
+
+
+def test_camera_body_is_a_box_behind_the_lens():
+    from scanner.ui.scan_plan import camera_body_lines
+    T = camera_pose(load_model(), np.zeros(6))
+    seg = camera_body_lines(T, (83.2, 60.0, 60.0))
+    assert seg.shape == (24, 3)                                       # 12 edges
+    rel = (seg - T[:3, 3]) @ T[:3, :3]                                # in the OpenCV camera frame
+    assert np.allclose(sorted(set(np.round(rel[:, 2], 3))), [-83.2, 0.0], atol=1e-3)   # lens face to back
+    assert np.allclose(np.abs(rel[:, 0]), 30.0, atol=1e-3)
+    assert np.allclose(np.abs(rel[:, 1]), 30.0, atol=1e-3)
+    lengths = sorted(np.round(np.linalg.norm(seg[1::2] - seg[::2], axis=1), 2))
+    assert lengths == [60.0] * 8 + [83.2] * 4

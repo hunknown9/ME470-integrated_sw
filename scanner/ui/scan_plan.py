@@ -44,7 +44,8 @@ LEGEND_HTML = (
     f"{swatch('#8c8c99', 'scan sphere')} &nbsp; {swatch('#4dd9ff', 'camera view')}<br>"
     "Camera axes at the lens (seen facing the lens):<br>"
     f"{swatch('#e64040', 'X out of the lens')} &nbsp; {swatch('#4dcc4d', 'Y right')} &nbsp; "
-    f"{swatch('#598cff', 'Z up (camera top)')}<br><br>"
+    f"{swatch('#598cff', 'Z up (camera top)')}<br>"
+    f"{swatch('#73737a', 'camera body (Helios2+ Narrow, 60 x 60 x 83.2 mm)')}<br><br>"
     "<b>Object faces</b> (darker = grazing angle)<br>"
     f"{swatch('#38383f', 'not scanned')} &nbsp; {swatch('#f2bf26', '1 view')} &nbsp; "
     f"{swatch('#8cd94d', '2')} &nbsp; {swatch('#26a64d', '3+')}<br><br>"
@@ -57,6 +58,11 @@ CAM_AXIS_MM = 120.0           # length of the camera x / y / z axes drawn at the
 # T_ee_cam and the Live Feed axes) is not changed: X_ui = z, Y_ui = -x, Z_ui = -y.
 CAM_AXIS_COLOURS = np.array([[0.9, 0.25, 0.25, 1.0], [0.3, 0.8, 0.3, 1.0], [0.35, 0.55, 1.0, 1.0]],
                             np.float32).repeat(2, axis=0)
+# Camera body drawn as a box behind the lens (UI only, user 2026-12-06). Helios2+ Narrow drawing
+# HTN_282-423-A: front face 60 x 60 mm with the lens at its centre, 83.2 mm deep (front of the
+# housing to the back, connectors included). The lens point of the model is the front face.
+CAM_BODY_MM = (83.2, 60.0, 60.0)     # depth (along -X), width (Y), height (Z)
+CAM_BODY_COLOUR = (0.45, 0.45, 0.48, 1.0)
 PICK_PX = 16                  # a click this close to a view dot (screen pixels) selects it
 PREVIEW_SPEEDS = (1.0, 5.0, 10.0, 25.0)
 DEFAULT_PREVIEW_SPEED = 10.0
@@ -138,11 +144,13 @@ class ScanPlan(QtCore.QObject):
                                            mode="lines", antialias=True)
         self._cam_axes = gl.GLLinePlotItem(pos=np.zeros((6, 3)), color=CAM_AXIS_COLOURS, width=4,
                                            mode="lines", antialias=True)
+        self._cam_body = gl.GLLinePlotItem(pos=np.zeros((2, 3)), color=CAM_BODY_COLOUR, width=2,
+                                           mode="lines", antialias=True)
         self._dots = gl.GLScatterPlotItem(pos=np.zeros((0, 3)), size=14)
         self._sel_cam = gl.GLLinePlotItem(pos=np.zeros((2, 3)), color=VIEW_SEL_COLOUR, width=2,
                                           mode="lines", antialias=True)
         for item in (self._box_item, self._patch_item, self._sphere_item, self._arm_item,
-                     self._joint_item, self._cam_item, self._cam_axes, self._dots, self._sel_cam):
+                     self._joint_item, self._cam_item, self._cam_body, self._cam_axes, self._dots, self._sel_cam):
             v.addItem(item)
         v.clicked.connect(self._on_view_clicked)
         v.setCameraPosition(pos=QtGui.QVector3D(600, 0, 300), distance=3000, elevation=25,
@@ -165,6 +173,7 @@ class ScanPlan(QtCore.QObject):
         length = float(np.linalg.norm(self.scene.scan_center - T[:3, 3]))
         self._cam_item.setData(pos=_frustum(T, self.scene.fov_deg, max(length, 100.0)))
         self._cam_axes.setData(pos=camera_axes_lines(T, CAM_AXIS_MM))
+        self._cam_body.setData(pos=camera_body_lines(T, CAM_BODY_MM))
 
     def _draw_scene(self) -> None:
         m = self.scene
@@ -667,6 +676,22 @@ class ScanPlan(QtCore.QObject):
 
     def shutdown(self) -> None:
         self.stop()
+
+
+def camera_body_lines(T_cam: np.ndarray, size_mm) -> np.ndarray:
+    """Edges (24 x 3) of the camera body: a box whose front face is centred on the lens and which
+    reaches size_mm[0] back from it (against the view direction); size_mm = depth, width, height."""
+    depth, width, height = size_mm
+    p = T_cam[:3, 3]
+    R = T_cam[:3, :3]
+    back, right, up = -R[:, 2], -R[:, 0], -R[:, 1]   # drawn -X, Y, Z (see camera_axes_lines)
+    corners = {(i, j, k): p + i * depth * back + j * width / 2 * right + k * height / 2 * up
+               for i in (0, 1) for j in (-1, 1) for k in (-1, 1)}
+    edges = []
+    for a, b in ((c, d) for c in corners for d in corners if c < d):
+        if sum(x != y for x, y in zip(a, b)) == 1:      # corners differing in one coordinate
+            edges += [corners[a], corners[b]]
+    return np.array(edges, np.float32)
 
 
 def camera_axes_lines(T_cam: np.ndarray, length: float) -> np.ndarray:

@@ -171,7 +171,9 @@ direction = 1   # 2026-12-04: turned + by hand (counter-clockwise from above), e
 # d1/d4/d6, J1 +-90, camera +x6), so they match [dh] / [camera] here exactly.
 # Cube of the range's size on the table, centre at (object_x, object_y), camera on a sphere of
 # radius edge + standoff about the cube centre (distance = 0.5 m in Sphere_MultiPose.m).
-use = "1m"
+# 2026-12-06 (user): J2 sags about 2.5 deg further forward than commanded (J2 test sketch, at 45 deg),
+# so the *_j2m2p5 sets are the same poses with J2 - 2.5 deg, for a test. Back to "1m" to undo.
+use = "1m_j2m2p5"
 standoff_mm = 500.0
 
 [waypoints.sets.1m]
@@ -181,6 +183,16 @@ object_y_mm = 0.0
 
 [waypoints.sets.p8m]
 file = "config/scan_waypoints_p8m.csv"    # object centre 0.8 m from the robot
+object_x_mm = 800.0
+object_y_mm = 0.0
+
+[waypoints.sets.1m_j2m2p5]
+file = "config/scan_waypoints_1m_j2m2p5.csv"     # = 1m with J2 - 2.5 deg (sag test, 2026-12-06)
+object_x_mm = 1000.0
+object_y_mm = 0.0
+
+[waypoints.sets.p8m_j2m2p5]
+file = "config/scan_waypoints_p8m_j2m2p5.csv"    # = p8m with J2 - 2.5 deg (sag test, 2026-12-06)
 object_x_mm = 800.0
 object_y_mm = 0.0
 
