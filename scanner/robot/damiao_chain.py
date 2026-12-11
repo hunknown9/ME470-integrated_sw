@@ -1,7 +1,7 @@
 """J3..J6 Damiao actuators on one CAN chain, through the Damiao USB-to-CAN board.
 
-Generalises the J3 servo link (rules from the J3 incident of 2026-11-14, ME470-control
-``motor_tests/damiao/common.py``) to every motor on the chain:
+Safe-enable rules (from the J3 incident of 2026-11-14, when J3 jumped into its stop on enable),
+applied to every motor on the chain:
 
 * Enabling needs the arm at the zero pose (every joint within ``ZERO_TOLERANCE_DEG``).
   Each motor in turn: control mode MIT -> POS_VEL (resets the motor's internal command

@@ -96,8 +96,8 @@ teensy_belt_ratio = [1.2727272727, 1.0]     # gearbox output rev per joint rev (
 teensy_pulses_per_motor_rev = [1000.0, 1000.0]
 teensy_max_speed_deg_s = 10.0               # kSpeedDegPerSec
 
-# J3..J6: Damiao actuators on one CAN chain (USB-to-CAN board, dm-serial). CAN IDs set 2026-12-04
-# (ME470-control motor_tests/damiao/common.py). Motor encoder angle (deg):
+# J3..J6: Damiao actuators on one CAN chain (USB-to-CAN board, dm-serial). CAN IDs set 2026-12-04.
+# Motor encoder angle (deg):
 #     motor = zero_motor_deg + direction * motor_per_joint * joint angle
 # zero_motor_deg: the encoder reading with the arm at the zero pose (all joints 0, arm straight up).
 # direction: +1 if the encoder angle grows when the joint turns in its + direction, -1 if it shrinks.

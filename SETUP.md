@@ -71,9 +71,8 @@ install them once the files are on disk.
 
 ## 3. Teensy (robot)
 
-- The Teensy must run `firmware/stepper_control/stepper_control.ino`
-  **v20 or later** from github.com/hunknown9/ME470-control (the app checks the version
-  when it connects). The app sends each move (`goto`); the scan order and the wait at
+- The Teensy must run `firmware/stepper_control/stepper_control.ino` from this repository
+  (v20 or later; the app checks the version when it connects). The app sends each move (`goto`); the scan order and the wait at
   each view are set in the app (`config/robot.toml`, `[scan]`).
 - Uploading needs Arduino IDE 2 with the Teensy board package (Boards Manager
   URL `https://www.pjrc.com/teensy/package_teensy_index.json`, board

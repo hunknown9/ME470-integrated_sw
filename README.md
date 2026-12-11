@@ -5,12 +5,11 @@ table, the arm visits a set of predefined poses around it; at each pose it stops
 captures one point cloud, and the arm's pose is saved with it. The views are then merged
 into one point cloud of the object.
 
-The software is spread over three repositories:
+The software is in two repositories:
 
 | Repository | What it holds |
 |---|---|
-| **this one** | Operator app (Python): camera, scan planning, arm control, scan recording; pose set generation |
-| [ME470-control](https://github.com/hunknown9/ME470-control) | Teensy firmware for the J1/J2 steppers (`firmware/stepper_control/stepper_control.ino`) |
+| **this one** | Operator app (Python): camera, scan planning, arm control, scan recording; Teensy firmware for the J1/J2 steppers (`firmware/`); pose set generation |
 | [ME470-point-cloud-processing](https://github.com/hunknown9/ME470-point-cloud-processing) | Merging a scan's views into one point cloud |
 
 ## System overview
@@ -19,7 +18,7 @@ The software is spread over three repositories:
 Laptop: this app (Python, PySide6)
 ├─ scanner/arm/     arm model (DH, FK/IK), pose sets, safety checks, scan sequence
 ├─ scanner/robot/   hardware links
-│    ├─ teensy.py ──────── USB serial, text commands ──▶ Teensy 4.1 (stepper_control.ino, C++)
+│    ├─ teensy.py ──────── USB serial, text commands ──▶ Teensy 4.1 (firmware/stepper_control.ino, C++)
 │    │                     goto <J1> <J2> <speed>, stop, pos     └─ step/dir ─▶ 2x CL57T ─▶ J1, J2 steppers
 │    └─ damiao_chain.py ── motorbridge, USB serial ───▶ Damiao USB-to-CAN ─ CAN ─▶ J3..J6 Damiao actuators
 ├─ scanner/camera/  arena_api (LUCID SDK) ── Ethernet (PoE) ──▶ Helios2+
@@ -46,7 +45,7 @@ ME470-point-cloud-processing (merge)
 Step by step for a new laptop (Python packages, camera SDK, Teensy): **[SETUP.md](SETUP.md)**.
 In short: Python 3.12, `pip install -r requirements.txt`, the LUCID Arena SDK and `arena_api`
 wheel for the camera (Windows or Linux; there is no macOS build), and the Teensy running
-`stepper_control.ino` v20 or later.
+`firmware/stepper_control/stepper_control.ino` (upload with the Arduino IDE).
 
 ```powershell
 .venv\Scripts\python -m scanner.app              # real camera
@@ -146,6 +145,7 @@ scanner/
   camera/        arena_api wrapper: open, configure, trigger, decode, save
   ui/            operator window, scan recording
 config/          robot.toml + pose sets (scan_waypoints_*.csv)
+firmware/        stepper_control/stepper_control.ino: Teensy 4.1 sketch for J1/J2 (Arduino IDE)
 pose_generation/ making a new pose set: team MATLAB + tools/check_poses.py
 tools/           check_poses.py; check_directions.py (J3..J6 direction check, moves the arm);
                  gen_fk_reference.m (MATLAB FK reference for the tests)
