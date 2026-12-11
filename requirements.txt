@@ -7,13 +7,8 @@ PyOpenGL>=3.1.7
 # Serial link to the Teensy that drives the arm
 pyserial>=3.5
 
-# J3 Damiao servo through the Damiao USB-to-CAN board (wheels for macOS, Windows, Linux)
+# J3..J6 Damiao actuators through the Damiao USB-to-CAN board (wheels for macOS, Windows, Linux)
 motorbridge==0.5.6
-
-# Calibration and point-cloud processing (later stages)
-# OpenCV is held below 5: the 5.0 wheel has no cv2.calibrateHandEye.
-opencv-python>=4.13,<5
-open3d>=0.19
 
 # Tests
 pytest>=8.0

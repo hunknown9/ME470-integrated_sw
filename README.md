@@ -1,198 +1,163 @@
-# ME470 integrated software: 3D scanning robot
+# ME 470 robotic 3D scanner: operator software
 
-Operator software for the ME 470 robotic 3D scanner. It started as a copy of the
-team's `helios2-camera_integration` (commit 89d0ded) and adds scan planning (object
-size -> predefined views), arm control (Robot Control page: Run scan / Pause / Home / E-Stop).
-Each scan is saved as one folder (`data/scan_YYYYmmdd_HHMMSS/`: `view_XXX.ply` + `.json`, `job.json`) for
-the point-cloud pipeline (github.com/hunknown9/ME470-point-cloud-processing); the app does not fuse.
+A 6-DOF arm carries a LUCID Helios2+ Narrow time-of-flight camera. For an object on the
+table, the arm visits a set of predefined poses around it; at each pose it stops, the camera
+captures one point cloud, and the arm's pose is saved with it. The views are then merged
+into one point cloud of the object.
 
-Software for the ME 470 robotic 3D scanner: a LUCID Helios2+ Narrow
-time-of-flight camera on a 6-axis arm, scanning an object from several
-viewpoints and merging the views into one point cloud.
+The software is spread over three repositories:
 
-## Status
-
-| Area | State |
+| Repository | What it holds |
 |---|---|
-| `scanner/camera` | Implemented: discovery, configuration, free-running and software-triggered acquisition, decoding to metric XYZ, saving to `.npz` + `.json` + `.ply` |
-| `scanner/ui` | Implemented: operator window (Live Feed / Scan Path views; Scan Path / Robot Control / Camera / Display pages) |
-| `scanner/robot` | Real arm: Teensy J1/J2 (`goto`, sketch v20) + Damiao CAN J3..J6; calibrated, first scans run on the real arm |
-| `scanner/calibration` | Placeholder |
-| `scanner/processing` | Placeholder |
+| **this one** | Operator app (Python): camera, scan planning, arm control, scan recording; pose set generation |
+| [ME470-control](https://github.com/hunknown9/ME470-control) | Teensy firmware for the J1/J2 steppers (`firmware/stepper_control/stepper_control.ino`) |
+| [ME470-point-cloud-processing](https://github.com/hunknown9/ME470-point-cloud-processing) | Merging a scan's views into one point cloud |
 
-**The camera code has not been run against a physical camera yet.** It was
-developed against LUCID's `arena_api` source and examples and is tested with a
-stand-in for that API and with a simulated camera. See
-[First run with the real camera](#first-run-with-the-real-camera).
+## System overview
+
+```
+Laptop: this app (Python, PySide6)
+├─ scanner/arm/     arm model (DH, FK/IK), pose sets, safety checks, scan sequence
+├─ scanner/robot/   hardware links
+│    ├─ teensy.py ──────── USB serial, text commands ──▶ Teensy 4.1 (stepper_control.ino, C++)
+│    │                     goto <J1> <J2> <speed>, stop, pos     └─ step/dir ─▶ 2x CL57T ─▶ J1, J2 steppers
+│    └─ damiao_chain.py ── motorbridge, USB serial ───▶ Damiao USB-to-CAN ─ CAN ─▶ J3..J6 Damiao actuators
+├─ scanner/camera/  arena_api (LUCID SDK) ── Ethernet (PoE) ──▶ Helios2+
+└─ scanner/ui/      operator window, scan recording
+        │
+        ▼  one folder per scan: view_XXX.ply + view_XXX.json (pose) + job.json
+ME470-point-cloud-processing (merge)
+```
+
+- The scan poses are computed **beforehand** (MATLAB inverse kinematics, see
+  [pose_generation/](pose_generation/README.md)) and stored as joint angles. During a scan the
+  app sends those joint angles; it uses forward kinematics to draw the arm and to save the
+  pose of each view.
+- Every move is checked first in the arm model: joint limits, and 30 mm clearance from the
+  table and the object for every link from J2 to the camera, along the whole path. A move
+  that fails is not sent.
+- J1/J2 and J3..J6 start and arrive together: the app times each move from the sketch's
+  speed and ramp (mirrored in `config/robot.toml`).
+- J1/J2 angles are the Teensy's step counts (counted from its start-up pose); J3..J6 angles
+  are the actuators' encoder readings.
 
 ## Setup
 
-Full step-by-step setup for a new laptop (packages, versions, camera SDK,
-Teensy): **[SETUP.md](SETUP.md)**.
-
-Tested on Windows 11 with Python 3.12, Arena SDK 1.0.85.12 and `arena_api` 2.9.5.
-
-1. Install the **Arena SDK** from LUCID's downloads page. It supplies the
-   native libraries that `arena_api` loads, and ArenaView.
-2. Download the **`arena_api` Python wheel** from the same page. It is licensed
-   software, so it is not stored in this repository.
-3. Create the environment and install everything:
-
-   ```powershell
-   py -3.12 -m venv .venv
-   .venv\Scripts\python -m pip install -r requirements.txt
-   .venv\Scripts\python -m pip install path\to\arena_api-2.9.5-py3-none-any.whl
-   ```
-
-The camera needs a wired gigabit Ethernet port (or a USB adapter) and a PoE+
-injector. Without a camera, everything except `scanner/camera/helios.py` still
-runs, using `--simulate`.
-
-## Running
+Step by step for a new laptop (Python packages, camera SDK, Teensy): **[SETUP.md](SETUP.md)**.
+In short: Python 3.12, `pip install -r requirements.txt`, the LUCID Arena SDK and `arena_api`
+wheel for the camera (Windows or Linux; there is no macOS build), and the Teensy running
+`stepper_control.ino` v20 or later.
 
 ```powershell
-.venv\Scripts\python -m scanner.app                  # live preview, connected camera
-.venv\Scripts\python -m scanner.app --simulate       # live preview, synthetic data
-.venv\Scripts\python -m scanner.app list             # cameras found on the network
-.venv\Scripts\python -m scanner.app capture          # save one triggered frame, no window
+.venv\Scripts\python -m scanner.app              # real camera
+.venv\Scripts\python -m scanner.app --simulate   # no camera: synthetic image, the robot still works
 ```
 
-Options: `--serial <number>` picks a camera when several are connected, and
-`--out <folder>` sets where captures go (default `data/`). `capture` also takes
-`--free-run` (no trigger) and `--native-ply`.
+## Running a scan
 
-Only one program can control the camera at a time: **disconnect ArenaView from
-the camera before starting this application.**
+1. **Arm at the zero pose** (all joints 0: arm straight up). Power the Teensy (or upload the
+   sketch) only in this pose: it counts J1/J2 from where they are at start-up. J3..J6 are
+   only enabled when every joint is within 10 deg of zero.
+2. **Start the app.** Close ArenaView and the Arduino Serial Monitor first: the camera and
+   each port can be used by one program at a time.
+3. **Scan Path page**: enter the object's X / Y / Z size. The app picks the pose set for that
+   size range and shows the arm, the object and the views in the Scan Path view. Untick views
+   you do not want; views that fail the safety checks are locked off. **Preview scan**
+   simulates the scan without moving anything.
+4. **Place the object** where the pose set expects it: on the line straight in front of the
+   robot (J1 = 0), its centre at the set's distance from the J1 axis (now 700 mm, see Pose sets).
+5. **Camera page**: the stream must be running; captures are taken from it.
+6. **Robot Control page**: choose the Teensy and CAN ports, **Connect**, then **Run scan**.
+   At each view the arm stops for 7.5 s and the capture is taken at 6 s, just before the next
+   move. After the last view the arm goes home and J3..J6 keep holding.
+7. The log names the scan folder: hand it to the point-cloud pipeline.
 
-## Robot control
+### Buttons (Robot Control page)
 
-The robot controls are on the **Robot Control** page of the side panel. The
-**E-STOP** button sits above the side panel's pages, so it is always visible, and
-the bar at the top of the window shows whether the camera and the robot are connected.
+| Button | What it does |
+|---|---|
+| Connect / Disconnect | Opens / closes both ports. While connected the joint angles are read continuously; nothing is enabled. |
+| Run scan | Enables J3..J6 if needed, visits the ticked views in order, then home. |
+| Pause / Resume | Stops at the next view, after its capture, until Resume. |
+| Home | All joints to 0 in one move. |
+| Release motors | Disables J3..J6: they go limp. **Support the arm first.** J1/J2 keep holding. |
+| **E-STOP** / Esc | J1/J2 stop at once and hold; J3..J6 are **disabled** (limp: the arm can drop). Works from any page. |
 
-See [docs/robot_control.md](docs/robot_control.md): hardware path, how a move is timed,
-the buttons, the safe-enable rules, the calibration still needed (zero and direction of
-J3..J6) and a suggested first test. Short version:
+More (move timing, safe enable, calibration of J3..J6): [docs/robot_control.md](docs/robot_control.md).
+Camera pages and manual captures: [docs/camera.md](docs/camera.md).
 
-1. Upload stepper sketch **v20** (ME470-control) with J1/J2 at the zero pose. Close the
-   Arduino Serial Monitor.
-2. Start the app, set the object size, tick the views (Scan Path page; the Scan Path view shows them).
-3. Robot Control page: pick the Teensy and CAN ports, **Connect**, put the arm at the zero pose,
-   **Run scan**. **E-STOP** / Esc stops J1/J2 and disables J3..J6 (support the arm).
-   Each view is saved with its robot pose into `data/scan_<time>/` (`view_XXX.ply` + `.json`),
-   ready for the point-cloud pipeline.
+## Safety
 
-E-STOP is a software stop over USB: keep a hand on the power switch.
+- **E-STOP is a software stop over USB.** If the laptop or the app hangs, or a cable comes
+  out, it does nothing. Keep a hand on the power switch during a scan.
+- E-STOP and Release motors make J3..J6 limp: hold the arm.
+- **Views close to the table.** The clearance checks use the arm model. The real arm sags
+  (J2 about 2.5 deg) and has play (J3 belt backlash about 5 deg at the joint), so a view that
+  clears the table by 30 mm in the model can come much closer, and the camera can hit the
+  table. Avoid low views: check the lowest views in Scan Path before scanning, untick doubtful
+  ones, and run a new pose set slowly with a hand on the E-STOP.
 
-```powershell
-.venv\Scripts\python -m scanner.app --simulate
-```
+## Scan output
 
-### Live preview
-
-* **Intensity**: the reflected illumination, shown like a greyscale photo. Use
-  it to aim the camera.
-* **Depth**: distance along the optical axis, near = bright. Black pixels have
-  no valid depth. Hover over either image to read that pixel's X, Y, Z.
-* **3D view**: the same frame as a point cloud in the camera's frame.
-* **Readout** (top left of the 3D view): frame rate, frame ID, share of valid
-  pixels, and the median distance at the image centre. **Legend** (bottom left)
-  opens the axis colours and mouse controls. Messages appear in the top bar.
-* **Capture frame** saves the next frame, with a screenshot of the window, to its
-  own folder in the output folder.
-* **Camera** page: whichever tuning features the connected camera
-  exposes, in three groups. Hover over a setting for what it does. Changing one
-  briefly restarts the stream.
-  * *Mode and exposure*: operating mode, HDR mode, exposure, gain. While HDR is
-    on, the camera locks accumulation; the low-noise HDR modes run as slowly as
-    0.88 fps.
-  * *Noise filters*: accumulation, spatial filter, flying-pixel filter and
-    confidence filter. Each threshold is greyed out while its filter is off.
-  * *Distance limits (removes points)*: minimum and maximum radial distance,
-    applied in the camera, so points outside them are not saved. Each is a
-    slider that is sent to the camera when released.
-* **Display** tab, which changes only what is drawn:
-  * *Hide points (view only)* hides points nearer than *Min* or farther than
-    *Max* along the optical axis, for example to drop the background while
-    aiming. Captures still save every point.
-  * *Colour scale* sets the depth range the colours span, fitted to the scene
-    by default.
-  * *3D view*: point density and size.
-
-### What a capture contains
-
-Each capture is a folder `capture_<time>/` in the output folder, holding:
+Each Run scan writes one folder, `data/scan_YYYYmmdd_HHMMSS/` (`--out` changes `data/`):
 
 | File | Contents |
 |---|---|
-| `capture_<time>.npz` | Raw `(480, 640, 4)` uint16 payload, per-axis scale and offset, validity mask. The record of truth. |
-| `capture_<time>.json` | Camera identity, settings, frame ID, timestamps, software versions, and a `robot_pose` slot for later. |
-| `capture_<time>.ply` | Valid points in **metres**, camera frame, with an `intensity` property. |
-| `capture_<time>_screenshot.png` | Live preview only: the whole window (image views, 3D view and side panel) showing the captured frame. |
-| `capture_<time>_arena.ply` | Optional: the same frame written by LUCID's own library, in **millimetres**, for cross-checking. |
+| `job.json` | object size (mm), size range, pose set, object centre |
+| `view_XXX.ply` | the capture: points in the camera frame, metres, with intensity |
+| `view_XXX.npz` | the raw camera payload (480 x 640) |
+| `view_XXX.json` | camera metadata and the robot state: `T_base_ee` (4x4, mm, FK of the measured joints), `q_deg` (measured joints), J3 backlash side |
+| `view_XXX_screenshot.png` | the app window at the capture |
 
-## Using the camera from code
+`XXX` = view number in the Scan Path list - 1, so a file always belongs to the same pose.
+The format is the robot <-> pipeline contract of ME470-point-cloud-processing
+(`docs/system_and_interface.md`). The app does not merge the views.
 
-```python
-from scanner.camera import HeliosCamera, CameraSettings, save_capture, load_capture
+## Pose sets
 
-settings = CameraSettings(image_accumulation=4, spatial_filter=True,
-                          flying_pixels_removal=True, flying_pixels_threshold_mm=20)
-with HeliosCamera(settings=settings) as camera:
-    camera.start(triggered=True)
-    # ... move the robot, wait until it has settled ...
-    frame = camera.trigger()                 # one frame per software trigger
-    paths = save_capture(frame, "data", camera_info=camera.info,
-                         settings=camera.read_settings())
+Each set is a CSV of joint angles (8 views per object size, sizes 1 to 11 in, step 0.5),
+computed for one object distance. They are listed in `config/robot.toml` under `[waypoints]`;
+`use` picks the one the app scans with (restart the app after changing it):
 
-frame = load_capture(paths.npz)              # works without a camera or the SDK
-points = frame.points_m()                    # (N, 3) valid points, metres
-```
+| Set | Object centre from the J1 axis |
+|---|---|
+| `p7m`, `p7m_j2m2p5` (in use) | 700 mm |
+| `p8m`, `p8m_j2m2p5` | 800 mm |
+| `1m`, `1m_j2m2p5` | 1000 mm |
 
-`frame.xyz_m`, `frame.intensity` and `frame.valid` keep the camera's 480 x 640
-pixel grid, which calibration will need. `SimulatedCamera` has the same
-interface as `HeliosCamera`.
+The `_j2m2p5` sets are the same poses with J2 2.5 deg lower, because J2 sags about that much
+further than commanded. To make a set for another distance: [pose_generation/README.md](pose_generation/README.md)
+(MATLAB, then `tools/check_poses.py`).
+
+## Configuration
+
+Every number the app uses for the arm is in `config/robot.toml`, with where it came from:
+`[dh]` link lengths, `[joints]` limits and speeds, `[camera]` mount and field of view,
+`[safety]` clearances, `[scan]` dwell and capture time, `[waypoints]` pose sets, `[hardware]`
+the Teensy and CAN motor settings (IDs, encoder zeros, directions, gear ratios).
 
 ## Layout
 
 ```
 scanner/
+  app.py         command-line entry point (python -m scanner.app)
+  arm/           arm model, FK/IK, safety checks, trajectories, scan runner, pose set check
+  robot/         Teensy and Damiao CAN links, the real arm
   camera/        arena_api wrapper: open, configure, trigger, decode, save
-  robot/         serial link to the Teensy (teensy.py); FK, pose readback to do
-  ui/            live preview, robot scan box, scan recording
-  arm/           arm model, FK/IK, safety checks, scan runner, pose set check (pose_check.py)
-  app.py         command-line entry point
-config/          robot.toml + the pose sets (scan_waypoints_*.csv)
-pose_generation/ making a new pose set: team MATLAB + tools/check_poses.py (see its README)
-data/            captures, not committed
-tests/
+  ui/            operator window, scan recording
+config/          robot.toml + pose sets (scan_waypoints_*.csv)
+pose_generation/ making a new pose set: team MATLAB + tools/check_poses.py
+tools/           check_poses.py; check_directions.py (J3..J6 direction check, moves the arm);
+                 gen_fk_reference.m (MATLAB FK reference for the tests)
+docs/            robot_control.md, camera.md
+tests/           pytest; simulated camera, fake Teensy and fake CAN motors
+data/            scan output, not committed
 ```
-
-All `arena_api` calls live in `scanner/camera/helios.py`, so the rest of the
-code can be developed and tested on saved captures.
 
 ## Tests
 
 ```powershell
-.venv\Scripts\python -m pytest
+.venv\Scripts\python -m pytest -q
 ```
 
-## First run with the real camera
-
-Things to confirm on hardware, roughly in order:
-
-1. Stream in ArenaView first to prove the network setup, then disconnect it.
-2. `python -m scanner.app list` shows the camera.
-3. `python -m scanner.app` opens it. If a feature name is rejected, the error
-   lists the names the camera does accept.
-4. The **Camera** page shows the real option names for this model.
-   Pick values there, then set them in `CameraSettings` for scans.
-5. Point at a flat target at a measured distance and compare with the centre
-   readout to confirm units and scale.
-6. Capture with "Also save Arena-written PLY" ticked and compare the two PLY
-   files (scale the Arena one by 0.001).
-7. `python -m scanner.app capture` exercises the software trigger.
-
-Assumptions taken from LUCID's examples that these steps will test: the
-feature names used for configuration and triggering, raw Z = 65535 meaning "no
-depth", and coordinates reported in millimetres.
+No hardware needed: a simulated camera, a fake Teensy and fake Damiao motors stand in.

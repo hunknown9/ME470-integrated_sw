@@ -1,7 +1,7 @@
 """The robot state saved with each scan capture (``view_XXX.json``).
 
 Keys follow the robot <-> pipeline contract (ME470-point-cloud-processing
-docs/system_and_interface.md) and the hand-eye tool (tools/hand_eye_checkerboard.py there):
+docs/system_and_interface.md):
 
 * ``T_base_ee``: 4x4, mm, row-major: FK of the measured joints (DH frame 6 of config/robot.toml).
 * ``q_deg``: measured J1..J6 (J3..J6 encoders, J1/J2 Teensy step counts), so the pose can be

@@ -20,3 +20,11 @@ persist.json
 .idea/
 Thumbs.db
 .DS_Store
+
+# Kept on the development machine, not part of the delivered software (2026-12-11)
+CLAUDE.md
+demo/
+config/hand_eye_poses.json
+tools/hand_eye_plan.py
+tools/hand_eye_run.py
+tests/test_hand_eye_run.py

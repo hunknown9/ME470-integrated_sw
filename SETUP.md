@@ -1,8 +1,6 @@
 # Setup on a new computer
 
-Everything needed to run the ME470 scanner app (live camera preview + Robot
-scan box) on another laptop. Written so that a person or
-Claude Code can follow it step by step.
+Everything needed to run the ME470 scanner app on another laptop, step by step.
 
 ## What runs where
 
@@ -10,9 +8,9 @@ Claude Code can follow it step by step.
 |---|---|---|
 | Python 3.12 + packages in `requirements.txt` | the app itself | Windows, macOS, Linux |
 | LUCID **Arena SDK** + `arena_api` wheel | the real Helios2+ camera | **Windows or Linux only** (no macOS build exists) |
-| Teensy 4.1 with the stepper sketch **v18+** | Start Scan / Home / E-Stop | any; the board is reached over USB serial |
+| Teensy 4.1 with `stepper_control.ino` **v20+** | J1/J2 (Run scan, Home, E-STOP) | any; the board is reached over USB serial |
 | Arduino IDE 2 + Teensy board package | only to upload the sketch | any |
-| Damiao USB-to-CAN board, `motorbridge` 0.5.6 (in requirements) | J3 servo (optional) | macOS, Windows, Linux wheels |
+| Damiao USB-to-CAN board, `motorbridge` 0.5.6 (in requirements) | J3..J6 actuators | macOS, Windows, Linux wheels |
 
 Without the camera SDK the app still runs with `--simulate` (synthetic camera
 image); the robot buttons work the same.
@@ -29,8 +27,6 @@ Tested with Python 3.12.10 and:
 | PyOpenGL | 3.1.10 |
 | pyserial | 3.5 |
 | motorbridge | 0.5.6 |
-| open3d | 0.20.0 |
-| opencv-python | 4.14.0.94 |
 | pytest | 9.2.0 |
 
 Install Python 3.12 from python.org (Windows: tick "Add python.exe to PATH"),
@@ -76,9 +72,9 @@ install them once the files are on disk.
 ## 3. Teensy (robot)
 
 - The Teensy must run `firmware/stepper_control/stepper_control.ino`
-  **v18 or later** from github.com/hunknown9/ME470-control (v18 adds
-  `start_scan`). The scan order and the wait at each waypoint are set in that
-  sketch (`kScanOrder`, `kScanDwellMs`), not in this app.
+  **v20 or later** from github.com/hunknown9/ME470-control (the app checks the version
+  when it connects). The app sends each move (`goto`); the scan order and the wait at
+  each view are set in the app (`config/robot.toml`, `[scan]`).
 - Uploading needs Arduino IDE 2 with the Teensy board package (Boards Manager
   URL `https://www.pjrc.com/teensy/package_teensy_index.json`, board
   "Teensy 4.1"). Upload with the arm at its home pose: the Teensy counts the
@@ -97,8 +93,7 @@ install them once the files are on disk.
 
 Options: `--robot-port PORT` (preselect the Teensy port).
 
-Demo order: Connect -> Start Scan (aim the camera during each wait) ->
-E-STOP / Esc if needed -> Home. The log names the scan folder at the end. Details in README.md, "Demo: robot scan".
+Scan order: README.md, "Running a scan".
 
 ## Troubleshooting
 
@@ -106,6 +101,6 @@ E-STOP / Esc if needed -> Home. The log names the scan folder at the end. Detail
 |---|---|
 | "arena_api could not be loaded" | Camera SDK not installed, or macOS. Use `--simulate`. |
 | Teensy port not listed | Check the USB cable (must carry data) and any hub in between; press ⟳. |
-| "The Teensy did not start the scan" | Sketch older than v18 on the Teensy. |
+| Connect refuses the Teensy (sketch version) | Upload `stepper_control.ino` v20 or later. |
 | Connect fails / port busy | Arduino Serial Monitor (or another app) has the port open. |
 | Second 3D window blank or GL errors | Fixed in `scanner/ui/__init__.py` (shared OpenGL contexts); start the app through `scanner.app`. |

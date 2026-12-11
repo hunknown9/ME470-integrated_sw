@@ -1,14 +1,14 @@
 # Robot control (operator app)
 
 How the app drives the real arm, what has to be set up before the first run, and what each
-button does. Written 2026-12-04. Code: `scanner/robot/` (`hardware.py`, `damiao_chain.py`,
+button does. Code: `scanner/robot/` (`hardware.py`, `damiao_chain.py`,
 `real_arm.py`, `teensy.py`) and `scanner/ui/robot_panel.py`.
 
 ## Hardware path
 
 | Joints | Link | Command |
 |---|---|---|
-| J1, J2 | Teensy 4.1, sketch `stepper_control.ino` **v20+** (v20 was named `stepper_bench_test.ino`) (ME470-control) | `goto <J1 deg> <J2 deg> <deg/s>` |
+| J1, J2 | Teensy 4.1, sketch `stepper_control.ino` **v20+** (ME470-control) | `goto <J1 deg> <J2 deg> <deg/s>` |
 | J3..J6 | Damiao USB-to-CAN board, one CAN chain (IDs 0x01..0x04 / feedback 0x11..0x14) | position-velocity mode, one target + speed per move |
 
 The Teensy counts J1/J2 from where the arm was at its start-up: power it up (or upload)
@@ -17,7 +17,7 @@ J2 -65..85 (`kMinDeg` / `kMaxDeg`), a second check behind the app's `[joints]` l
 
 ## One move
 
-Every move goes through the same checks as the simulator (`ArmBackend.move_to`): joint
+Every move goes through the same checks as the Scan Path preview (`ArmBackend.move_to`): joint
 limits and table / object clearance along the whole path, against the object of the
 selected size range. Then (`RealArm._execute`):
 
@@ -47,12 +47,11 @@ selected size range. Then (`RealArm._execute`):
 | E-STOP / Esc | J1/J2 stop where they are; J3..J6 are **disabled** (limp). |
 
 After a scan the arm is home and J3..J6 keep holding (enabled) until Release, E-STOP,
-Disconnect or closing the app. Camera capture at each view is not wired yet: the wait at
-each view is where it will go.
+Disconnect or closing the app.
 
 ## Safe enable (J3..J6)
 
-From the J3 incident of 2026-11-14 (ME470-control `docs/progress.md`), for every motor:
+Because J3 once jumped into its mechanical stop when it was enabled (2026-11-14), for every motor:
 
 - every joint within 10 deg of 0 (arm at the zero pose), not moving, no fault, inside its limits;
 - one motor at a time: control mode MIT -> POS_VEL (clears stale command values), read the
@@ -111,20 +110,10 @@ J4 and J6 have no measured motor limits yet (`motor_min_deg` / `motor_max_deg`);
 
 - Speeds: `[joints] max_speed_deg_s` (J3..J6 at 20 deg/s) and the sketch's 10 deg/s.
   Lower them for the first runs if wanted.
-- Link lengths measured on the real arm (`[dh]`, d values corrected by the user 2026-12-05):
-  d1 154.375 (table to J2 axis: 141.675 + 12.7 pegboard), a1 -57.7875 (J2 axis 57.8 mm behind J1,
-  away from the object), d4 181.4, d6 138 (J5 axis to the lens centre height: 96 + 42), camera lens
-  39.25 mm from the J6 axis, camera facing away from the object at the zero pose (+x6).
-  The scan poses were regenerated with exactly these (2026-12-05, MATLAB `MultiPose_CSV.m`), so
-  every view aims at the cube centre in the app's model. Two sets: `config/scan_waypoints_1m.csv`
-  (object centre 1 m from the J1 axis) and `config/scan_waypoints_p8m.csv` (0.8 m); choose with
-  `[waypoints] use = "1m"` / `"p8m"` in `config/robot.toml` and restart the app. The object must
-  then stand at that distance (x 1000 or 800 mm, y 0). (The 2026-12-04
-  values d1 184.375, d4 242.6, d6 166.5 were wrong.)
-  The poses use J2 up to 85 and J5 up to 95 (J5 needs the temporary motor max 159.5).
+- The object must stand where the pose set in use expects it (README, "Pose sets").
 - Tick one view first, Run scan, hand on the power switch; then more views.
 
-## Scan folder (Run scan, 2026-12-05)
+## Scan folder (Run scan)
 
 Each Run scan writes `data/scan_YYYYmmdd_HHMMSS/` (the capture folder, `--out`), in the layout of
 the robot <-> pipeline contract (ME470-point-cloud-processing `docs/system_and_interface.md`):
@@ -134,27 +123,8 @@ the robot <-> pipeline contract (ME470-point-cloud-processing `docs/system_and_i
   (camera metadata plus `T_base_ee` = FK of the measured joints, 4x4 mm row-major, `q_deg`,
   `j3_gravity_proxy`, `j3_approach`, `id`, `view`, `size_in`), `view_XXX_screenshot.png`.
   XXX = plan view number - 1 (view 3 -> `view_002`), so a file always maps to the same waypoint.
-- At each view the arm holds: 1 s settle, then the next camera frame is saved; the next move waits
-  for it (at most 15 s, then the scan goes on without that view and the log says so). The camera
+- At each view the arm holds for `[scan] dwell_s` (7.5 s); `[scan] capture_at_s` (6 s) after arrival
+  the next camera frame is saved; the next move waits for it (at most 15 s, then the scan goes on without that view and the log says so). The camera
   stream must be running (Camera page).
-- `system.json` (hand-eye `T_ee_cam`, table plane) is not written: copy it in from the pipeline
-  side before processing.
-
-
-## Hand-eye calibration run (2026-12-05)
-
-Checkerboard (10 x 7 squares, 236 x 166.5 mm, on 2 mm box board) flat on the table (top 2.1 mm), centre at
-x 700, y 0, long side along base y (user 2026-12-05: on the table, as the objects are scanned).
-
-- `tools/hand_eye_plan.py` (math only) writes `config/hand_eye_poses.json`: 18 poses (12 "calib",
-  4 "check", all with gravity pushing J3 towards +; 2 "backlash" with it pushing towards -), camera 660-700 mm from the board, tilted up to 30 deg, turned about the view axis;
-  each checked for joint limits (J3/J5 within +-93, J4/J6 within +-170), table and board clearance,
-  the whole board in 90 % of the view (for any camera roll), and the joint path from the previous pose.
-- `tools/hand_eye_run.py` MOVES THE ARM (the user runs it; app closed). It uses the app's `RealArm`
-  (safe enable, path checks with the board box as the obstacle, v20 sketch). Per pose: Enter moves,
-  J3 always arrives moving in + (overshoot 6 deg below first when needed), after 1.5 s the joints are
-  read and the arm holds; capture into the session folder and press Enter: the new `.npz` becomes
-  `view_XXX.npz` and `view_XXX.json` is written (`q_deg` measured, `T_base_ee` = FK of `q_deg`,
-  `j3_gravity_proxy`, `j3_approach`, `role`). `--dry-run` runs it on the simulated arm.
-- Then `ME470-point-cloud-processing/tools/hand_eye_checkerboard.py --captures <session folder>`
-  fits `T_ee_cam` and a J3 offset. The scan must use the same `[dh]` as the calibration.
+- `system.json` (camera mount `T_ee_cam`, table plane) is not written: it belongs to the cell and
+  comes from the pipeline side (ME470-point-cloud-processing `configs/robot/`).
