@@ -4,7 +4,7 @@
 
 [dh]
 # Standard DH, frame layout from the teammate's FK.m / Sphere_MultiPose.m (github.com/alannaping/ME470,
-# commit 5bf19cf). Lengths measured on the real arm by the user (2026-12-04, d values corrected 2026-12-05):
+# commit 5bf19cf). Lengths measured by the user in CAD (2026-12-04, d values corrected 2026-12-05):
 #   d1 = 141.675 (pegboard top to J2 axis) + 12.7 pegboard = 154.375 from the table the object stands on
 #   a1 = 57.7875 (J1 axis to J2 axis, J2 behind J1 seen from the object), a2 = 616 (J2 axis to J3 axis), d4 = 181.4 (J3 axis to J5 axis)
 #   d6 = 96 (J5 axis to J6 output face) + 42 (face to lens centre height) = 138, along the J6 axis
@@ -75,7 +75,9 @@ elevation_step_deg = 5.0      # scan-sphere grid
 azimuth_step_deg = 10.0
 
 [safety]
-# Checked along every planned move before it runs (simulator and, later, the real arm).
+# Checked on every view and along every planned move before it runs. 30 mm confirmed by the user
+# 2026-12-11 (the MATLAB pose generation only keeps the camera 20 mm above the table; new sets
+# are fixed to these checks with tools/check_poses.py, see pose_generation/README.md).
 table_clearance_mm = 30.0     # links and camera must stay this far above the table (from J2 on)
 object_clearance_mm = 30.0    # and this far from the object box
 
@@ -147,6 +149,7 @@ direction = 1   # 2026-12-04: turned + by hand (counter-clockwise from above), e
 # MultiPose_CSV.m. Columns: size_in, pose, q1..q6 (one row per pose); the file of commit
 # 5bf19cf has one row per joint instead (columns = poses), which is read as well.
 # Size ranges: the row "size 1.5" serves objects whose longest side is over 1 and up to 1.5 in.
+# New sets: pose_generation/README.md (MATLAB, then tools/check_poses.py).
 # Pose sets: one per object distance (Sphere_MultiPose.m obj_dist), each with the object position
 # it was computed for. `use` picks the set the app scans with (restart the app after changing it).
 # Files: ../ME470/ME470 Control Math/Poses_<name>.csv, regenerated 2026-12-05 by Claude in MATLAB

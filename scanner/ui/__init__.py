@@ -1,5 +1,4 @@
-"""Desktop user interface: the live camera preview with the robot scan box, and
-the fused-cloud viewer."""
+"""Desktop user interface: the live camera preview and the robot scan controls."""
 
 from __future__ import annotations
 
@@ -10,7 +9,7 @@ from ..camera import Camera
 
 
 def _share_opengl_contexts() -> None:
-    """Let several 3D views (live preview, fused cloud) share OpenGL resources.
+    """Let several 3D views (live preview, Scan Path) share OpenGL resources.
 
     pyqtgraph compiles its shaders once; without sharing, a second window's view
     fails with "invalid value" in glUseProgram. Must run before the QApplication
@@ -28,7 +27,7 @@ _share_opengl_contexts()
 
 
 def run_preview(camera: Camera, capture_dir: Path, screenshot: Path | None = None,
-                duration_s: float | None = None, fused_cloud: Path | None = None,
+                duration_s: float | None = None,
                 robot_port: str | None = None, can_port: str | None = None) -> int:
     """Open the live preview window and run until it is closed.
 
@@ -43,7 +42,7 @@ def run_preview(camera: Camera, capture_dir: Path, screenshot: Path | None = Non
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(sys.argv[:1])
     apply_theme(app)
 
-    window = MainWindow(camera, capture_dir, fused_cloud=fused_cloud, robot_port=robot_port,
+    window = MainWindow(camera, capture_dir, robot_port=robot_port,
                         can_port=can_port)
     window.show()
 

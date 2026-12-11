@@ -3,7 +3,8 @@
 Operator app for the ME 470 robotic 3D scanner: live Helios2+ camera preview
 (from the team's `helios2-camera_integration`), scan planning (object size ->
 predefined views), a **Robot** box that drives the arm (Teensy J1/J2 + Damiao CAN
-J3..J6: Run scan / Pause / Home / E-STOP), and a viewer for the fused point cloud. See README.md for use, SETUP.md for install.
+J3..J6: Run scan / Pause / Home / E-STOP). Scans are saved per folder for the point-cloud
+pipeline (separate repo); the app does not fuse (Finish button and fused viewer removed 2026-12-10, user). See README.md for use, SETUP.md for install.
 
 ## Setting up on a new computer
 Follow SETUP.md in order: Python 3.12 venv in `.venv`, `pip install -r
@@ -34,7 +35,7 @@ Explain steps to the user in plain words; they are not a software person.
   `scanner/ui/scan_recorder.py` + `scanner/arm/view_record.py`: Run scan saves `view_XXX.ply/.npz/.json`
   (T_base_ee of the measured joints) + `job.json` per view into `data/scan_<time>/`.
   `scanner/ui/robot_panel.py`: Robot Control page (Connect, Run scan of the ticked views, Pause,
-  Home, Release, Finish, E-STOP). CAN joint zero/direction NOT measured yet: the app
+  Home, Release, E-STOP). CAN joint zero/direction NOT measured yet: the app
   refuses to enable until `[hardware.Jn] zero_motor_deg` and `direction` are set.
 - `config/robot.toml`: every arm parameter (DH, limits, speeds, camera, scene, poses).
 - `scanner/arm/`: model loading, FK/IK (closed form, checked against MATLAB CRS_FK via
@@ -42,6 +43,10 @@ Explain steps to the user in plain words; they are not a software person.
   (interface) + `SimArm` + `ScanRunner` (the Scan Path preview uses `SimArm`). The developer
   simulator (`scanner.app sim`, auto view planning) was removed on 2026-12-06: scans use the
   predefined pose files.
+- New pose sets (2026-12-11, user): teammate's MATLAB copied into `pose_generation/matlab/`
+  (`clear;` fix only) generates them; `tools/check_poses.py` (`scanner/arm/pose_check.py`) fixes
+  them to the app's 30 mm checks (raise 1 deg / reorder). No Python pose generation (it did not
+  match the MATLAB IK's choices). `pose_generation/README.md` has the steps and the table warning.
 - `tools/hand_eye_plan.py` (poses, math only) + `tools/hand_eye_run.py` (MOVES THE ARM, the user runs it):
   checkerboard hand-eye calibration, see `docs/robot_control.md`.
 - `scanner/arm/coverage.py`: which object patches the views see (Scan Path colouring).
@@ -74,9 +79,6 @@ Explain steps to the user in plain words; they are not a software person.
   centre x 1000, sphere radius edge + 500 ([waypoints]).
 - Config follows the teammate's FK.m since 2026-12-04: d6 138, camera +x6, lens 40.25 mm
   along x6. Simulator tests use the frozen old config `tests/data/robot_sim_test.toml`.
-- `scanner/ui/fused_view.py`: Finish viewer (Open3D reads the PLY).
-- `demo/fused_cloud.ply`: cloud shown by Finish (from ME470-point-cloud-processing,
-  `results/arm_demo_2026-11-16/merged_squared.ply`, mm).
 - Firmware lives in github.com/hunknown9/ME470-control
   (`firmware/stepper_control`), not here.
 

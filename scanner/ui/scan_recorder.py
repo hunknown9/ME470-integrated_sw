@@ -65,7 +65,14 @@ class ScanRecorder(QtCore.QObject):
         self.folder.mkdir(parents=True, exist_ok=True)
         (self.folder / "job.json").write_text(json.dumps(self._job(runner.arm.model), indent=1))
         runner.arrived_at.connect(self._on_arrived)
+        runner.finished.connect(self._on_finished)
         self.message.emit(f"scan folder {self.folder}")
+
+    def _on_finished(self, done: bool) -> None:
+        """The scan ended: say where its views are (input of the point-cloud pipeline)."""
+        if self.folder is not None:
+            n = len(self.saved)
+            self.message.emit(f"{'scan done' if done else 'scan stopped'}: {n} view(s) saved in {self.folder}")
 
     def _job(self, scene) -> dict:
         """job.json; "object" {length, width, height} is always written (the pipeline needs it for

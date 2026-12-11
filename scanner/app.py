@@ -7,7 +7,7 @@
 
 The operator window has a Robot box: it connects to the Teensy (J1/J2, sketch v19)
 and the Damiao CAN board (J3..J6) and runs the scan views ticked in Scan views
-(Run scan, Pause, Home, E-Stop); Finish shows the fused point cloud.
+(Run scan, Pause, Home, E-Stop). Each scan is saved as one folder for the point-cloud pipeline.
 """
 
 from __future__ import annotations
@@ -21,7 +21,6 @@ from .camera import (Camera, CameraError, HeliosCamera, SimulatedCamera, capture
                      capture_name, save_capture)
 
 DEFAULT_CAPTURE_DIR = Path("data")
-DEFAULT_FUSED_CLOUD = Path("demo") / "fused_cloud.ply"
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -37,8 +36,6 @@ def build_parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True)
 
     preview = commands.add_parser("preview", parents=[source], help="live preview window")
-    preview.add_argument("--fused-cloud", type=Path, default=DEFAULT_FUSED_CLOUD,
-                         help="point cloud shown by Finish (default: demo/fused_cloud.ply)")
     preview.add_argument("--robot-port",
                          help="serial port of the Teensy, preselected in the Robot box")
     preview.add_argument("--can-port", "--servo-port", dest="can_port",
@@ -104,7 +101,7 @@ def command_preview(args) -> int:
     from .ui import run_preview
 
     return run_preview(build_camera(args), args.out, screenshot=args.screenshot,
-                       duration_s=args.duration, fused_cloud=args.fused_cloud,
+                       duration_s=args.duration,
                        robot_port=args.robot_port, can_port=args.can_port)
 
 

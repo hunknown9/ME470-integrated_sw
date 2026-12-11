@@ -45,7 +45,6 @@ selected size range. Then (`RealArm._execute`):
 | Home | All joints to 0 in one move (enables first if needed). |
 | Release motors | Disables J3..J6: they go limp. Support the arm. |
 | E-STOP / Esc | J1/J2 stop where they are; J3..J6 are **disabled** (limp). |
-| Finish | Shows the fused cloud. |
 
 After a scan the arm is home and J3..J6 keep holding (enabled) until Release, E-STOP,
 Disconnect or closing the app. Camera capture at each view is not wired yet: the wait at

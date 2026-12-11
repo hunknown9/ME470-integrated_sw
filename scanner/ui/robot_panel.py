@@ -38,7 +38,6 @@ RUN_INFO = ("Runs the views ticked in Scan views (Scan Path page) on the real ar
 
 
 class RobotPanel(QtWidgets.QWidget):
-    finish_requested = QtCore.Signal()
     state_changed = QtCore.Signal(str)
     scan_started = QtCore.Signal(object)    # the ScanRunner, before its first move
 
@@ -170,14 +169,8 @@ class RobotPanel(QtWidgets.QWidget):
         self._release_button.setToolTip("Disables J3..J6: they go limp. Support the arm first.\n"
                                         "J1/J2 steppers keep holding.")
         self._release_button.clicked.connect(self.release)
-        self._finish_button = QtWidgets.QPushButton("Finish")
-        set_variant(self._finish_button, "primary")
-        self._finish_button.setToolTip("Shows the fused point cloud.")
-        self._finish_button.clicked.connect(self.finish_requested)
-        for b in (self._release_button, self._finish_button):
-            b.setMinimumWidth(0)
+        self._release_button.setMinimumWidth(0)
         row2.addWidget(self._release_button)
-        row2.addWidget(self._finish_button)
         run_layout.addLayout(row2)
         layout.addWidget(run)
 
@@ -254,7 +247,6 @@ class RobotPanel(QtWidgets.QWidget):
         self._pause_button.setText(" Resume" if s == "paused" else " Pause")
         set_icon(self._pause_button, "play" if s == "paused" else "pause")
         self._release_button.setEnabled(self.arm.ready and s not in MOVING_STATES)
-        self._finish_button.setEnabled(s not in MOVING_STATES)
         for w in (self._teensy_combo, self._can_combo, self._refresh_button):
             w.setEnabled(not linked)
         self._connect_button.setText("Disconnect" if linked else "Connect")

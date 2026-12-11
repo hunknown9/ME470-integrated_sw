@@ -25,7 +25,6 @@ from ..arm import load_model
 from ..robot.hardware import load_hardware
 from ..robot.teensy import Opener, open_serial
 from .acquisition import AcquisitionThread
-from .fused_view import show_fused_cloud
 from .robot_panel import MOVING_STATES, RobotPanel
 from .scan_recorder import ScanRecorder
 from .theme import (AMBER, GREEN, RED, TEXT_FAINT, TEXT_MUTED, VIEWER_BG, ComboBox,
@@ -179,7 +178,7 @@ def clip_mask(frame: Frame, z_min_m: float, z_max_m: float) -> np.ndarray:
 
 
 class MainWindow(QtWidgets.QMainWindow):
-    def __init__(self, camera: Camera, capture_dir: Path, fused_cloud: Path | None = None,
+    def __init__(self, camera: Camera, capture_dir: Path,
                  robot_port: str | None = None, serial_opener: Opener = open_serial,
                  can_port: str | None = None, chain_opener=None, chain_modes=None,
                  arm_config: Path | None = None, hardware=None):
@@ -198,8 +197,6 @@ class MainWindow(QtWidgets.QMainWindow):
         self._control_values: dict[str, object] = {}  # as last reported by the camera
         self.frames_shown = 0
         self.last_capture: CapturePaths | None = None
-        self.fused_cloud_path = fused_cloud
-        self.fused_window = None
         self._robot_port = robot_port
         self._serial_opener = serial_opener
         self._can_args = {"can_port": can_port}
@@ -417,7 +414,6 @@ class MainWindow(QtWidgets.QMainWindow):
         self._robot_panel = RobotPanel(self._limited_model(), self._get_hardware(),
                                        self.scan_plan, teensy_port=self._robot_port,
                                        teensy_opener=self._serial_opener, **self._can_args)
-        self._robot_panel.finish_requested.connect(self.show_fused_cloud)
         self._robot_panel.state_changed.connect(lambda _: self._update_robot_chip())
         self._robot_panel.state_changed.connect(self._lock_pages)
         estop = QtGui.QShortcut(QtGui.QKeySequence(QtCore.Qt.Key.Key_Escape), self)
@@ -716,13 +712,6 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _capture(self) -> None:
         self._thread.request_capture(native_ply=self._native_ply_box.isChecked())
-
-    def show_fused_cloud(self) -> None:
-        """Finish: show the fused point cloud in its own window."""
-        window = show_fused_cloud(self, self.fused_cloud_path)
-        if window is not None:
-            self.fused_cloud_path = window.cloud.path
-            self.fused_window = window
 
     def _on_auto_range_toggled(self, auto: bool) -> None:
         self._near_spin.setEnabled(not auto)

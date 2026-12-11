@@ -31,11 +31,11 @@ def wait_until(app, condition, timeout_s=20.0):
         time.sleep(0.005)
 
 
-def make_window(tmp_path, hardware=None, fused_cloud=None):
+def make_window(tmp_path, hardware=None):
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
     teensy = FakeTeensy(move_s=0.1)
     motors = {n: FakeDamiao(pos_deg=z) for n, (z, _) in ZEROS.items()}
-    window = MainWindow(SimulatedCamera(fps=30, seed=0), tmp_path, fused_cloud=fused_cloud,
+    window = MainWindow(SimulatedCamera(fps=30, seed=0), tmp_path,
                         robot_port="FAKE", serial_opener=lambda port: teensy, can_port="FAKECAN",
                         chain_opener=chain_opener_for(motors), chain_modes=lambda: MODES,
                         hardware=hardware or calibrated())
@@ -85,6 +85,9 @@ def test_run_scan_visits_the_ticked_views_then_home(tmp_path):
         assert plan.followed is panel.arm and not plan._preview_button.isEnabled()
         wait_until(app, lambda: panel.state == "ready", 60)
         assert "Scan finished" in panel._status_label.text()
+        app.processEvents()
+        log = panel._log.toPlainText()
+        assert f"saved in {window.scan_recorder.folder}" in log    # where the scan is, for the pipeline
         want = [np.degrees(plan.poses[0][:2]), np.degrees(plan.poses[2][:2]), [0, 0]]
         assert [g[:2] for g in teensy.gotos] == [pytest.approx(list(w), abs=1e-3) for w in want]
         assert np.allclose(panel.arm.joints(), 0, atol=np.radians(0.6))
@@ -182,26 +185,6 @@ def test_home_button(tmp_path):
         window.close()
 
 
-def test_finish_shows_the_fused_cloud(tmp_path):
-    o3d = pytest.importorskip("open3d")
-    rng = np.random.default_rng(0)
-    points = rng.normal(size=(2000, 3)) * [60.0, 40.0, 30.0] + [400.0, 0.0, 100.0]
-    cloud = o3d.geometry.PointCloud(o3d.utility.Vector3dVector(points))
-    cloud.estimate_normals()
-    path = tmp_path / "fused_cloud.ply"
-    o3d.io.write_point_cloud(str(path), cloud)
-
-    app, window, panel, teensy, motors = make_window(tmp_path, fused_cloud=path)
-    try:
-        panel._finish_button.click()
-        assert window.fused_window is not None
-        viewer = window.fused_window
-        assert viewer.isVisible() and len(viewer.cloud.points) == 2000
-        app.processEvents()
-    finally:
-        window.close()
-
-
 def test_job_json_always_has_the_object(tmp_path):
     """Without a scan plan the recorder still writes "object" (the pipeline crops with it)."""
     import json
@@ -221,6 +204,7 @@ def test_job_json_always_has_the_object(tmp_path):
 
     class Runner(QtCore.QObject):
         arrived_at = QtCore.Signal(int, str, object)
+        finished = QtCore.Signal(bool)
 
     runner = Runner()
     runner.arm = types.SimpleNamespace(model=m)

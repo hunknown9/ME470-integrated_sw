@@ -1,7 +1,7 @@
 # Setup on a new computer
 
 Everything needed to run the ME470 scanner app (live camera preview + Robot
-scan box + fused-cloud viewer) on another laptop. Written so that a person or
+scan box) on another laptop. Written so that a person or
 Claude Code can follow it step by step.
 
 ## What runs where
@@ -15,7 +15,7 @@ Claude Code can follow it step by step.
 | Damiao USB-to-CAN board, `motorbridge` 0.5.6 (in requirements) | J3 servo (optional) | macOS, Windows, Linux wheels |
 
 Without the camera SDK the app still runs with `--simulate` (synthetic camera
-image); the robot buttons and Finish work the same.
+image); the robot buttons work the same.
 
 ## 1. Python and packages
 
@@ -95,11 +95,10 @@ install them once the files are on disk.
 ```
 (macOS / Linux: `.venv/bin/python -m scanner.app --simulate`)
 
-Options: `--fused-cloud PATH` (default `demo/fused_cloud.ply`, the cloud shown
-by Finish), `--robot-port PORT` (preselect the Teensy port).
+Options: `--robot-port PORT` (preselect the Teensy port).
 
 Demo order: Connect -> Start Scan (aim the camera during each wait) ->
-E-STOP / Esc if needed -> Home -> Finish. Details in README.md, "Demo: robot scan".
+E-STOP / Esc if needed -> Home. The log names the scan folder at the end. Details in README.md, "Demo: robot scan".
 
 ## Troubleshooting
 

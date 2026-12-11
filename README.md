@@ -2,8 +2,9 @@
 
 Operator software for the ME 470 robotic 3D scanner. It started as a copy of the
 team's `helios2-camera_integration` (commit 89d0ded) and adds scan planning (object
-size -> predefined views), arm control (Robot Control page: Run scan / Pause / Home / E-Stop) and
-the fused-cloud viewer.
+size -> predefined views), arm control (Robot Control page: Run scan / Pause / Home / E-Stop).
+Each scan is saved as one folder (`data/scan_YYYYmmdd_HHMMSS/`: `view_XXX.ply` + `.json`, `job.json`) for
+the point-cloud pipeline (github.com/hunknown9/ME470-point-cloud-processing); the app does not fuse.
 
 Software for the ME 470 robotic 3D scanner: a LUCID Helios2+ Narrow
 time-of-flight camera on a 6-axis arm, scanning an object from several
@@ -84,7 +85,7 @@ J3..J6) and a suggested first test. Short version:
 E-STOP is a software stop over USB: keep a hand on the power switch.
 
 ```powershell
-.venv\Scripts\python -m scanner.app --simulate --fused-cloud demo\fused_cloud.ply
+.venv\Scripts\python -m scanner.app --simulate
 ```
 
 ### Live preview
@@ -158,8 +159,11 @@ interface as `HeliosCamera`.
 scanner/
   camera/        arena_api wrapper: open, configure, trigger, decode, save
   robot/         serial link to the Teensy (teensy.py); FK, pose readback to do
-  ui/            live preview, robot scan box, fused-cloud viewer
-  app.py         command-line entry point; scan orchestration later
+  ui/            live preview, robot scan box, scan recording
+  arm/           arm model, FK/IK, safety checks, scan runner, pose set check (pose_check.py)
+  app.py         command-line entry point
+config/          robot.toml + the pose sets (scan_waypoints_*.csv)
+pose_generation/ making a new pose set: team MATLAB + tools/check_poses.py (see its README)
 data/            captures, not committed
 tests/
 ```
