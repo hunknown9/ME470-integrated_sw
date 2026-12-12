@@ -9,7 +9,7 @@ The software is in two repositories:
 
 | Repository | What it holds |
 |---|---|
-| **this one** | Operator app (Python): camera, scan planning, arm control, scan recording; Teensy firmware for the J1/J2 steppers (`firmware/`); pose set generation |
+| **this one** | Operator app (Python): camera, scan planning, arm control, scan recording; Teensy firmware for the J1/J2 steppers (`firmware/`); pose set generation; robot CAD assembly (`CAD/`) |
 | [ME470-point-cloud-processing](https://github.com/hunknown9/ME470-point-cloud-processing) | Merging a scan's views into one point cloud |
 
 ## System overview
@@ -150,6 +150,7 @@ pose_generation/ making a new pose set: team MATLAB + tools/check_poses.py
 tools/           check_poses.py; check_directions.py (J3..J6 direction check, moves the arm);
                  gen_fk_reference.m (MATLAB FK reference for the tests)
 docs/            robot_control.md, camera.md
+CAD/             3D_Scanning_Robot_Main Assembly.f3z: robot CAD assembly (Fusion 360 archive)
 tests/           pytest; simulated camera, fake Teensy and fake CAN motors
 data/            scan output, not committed
 ```
